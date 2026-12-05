@@ -1,11 +1,10 @@
-"""What the project says about itself — the README's structure, the docstrings' shape,
+"""What the project says about itself — the pages' structure, the docstrings' shape,
 and the facts restated outside pyproject.
 
-`test_public_api` checks that the README *mentions* every public name. This checks that
-those statements hold together: a link to a heading that was renamed, a new section
-missing from the Contents, a docstring opened against the house style, a badge or a CI
-matrix still repeating a fact pyproject has since changed — exactly the rot nobody
-notices by reading.
+`test_public_api` checks that the documentation *mentions* every public name. This checks
+that those statements hold together: a link to a heading that was renamed, a page nothing
+leads to, a docstring opened against the house style, a badge or a CI matrix still
+repeating a fact pyproject has since changed — exactly the rot nobody notices by reading.
 """
 
 import ast
@@ -18,11 +17,18 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 README_PATH = ROOT / "README.md"
 README = README_PATH.read_text(encoding="utf-8")
-LINES = README.splitlines()
+
+# The README is the entrance and `docs/` the reference behind it.
+GUIDES = [ROOT / "CONTRIBUTING.md", *sorted((ROOT / "docs").glob("*.md"))]
+PAGES = [README_PATH, *GUIDES]
 
 
 def project_metadata() -> dict:
     return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+
+def name(page: pathlib.Path) -> str:
+    return page.relative_to(ROOT).as_posix()
 
 
 def slug(text: str) -> str:
@@ -35,62 +41,92 @@ def slug(text: str) -> str:
     return s.replace(" ", "-")
 
 
-def headings() -> list[tuple[int, int, str]]:
-    """(level, line_no, text) for every heading outside a fenced code block."""
-    found: list[tuple[int, int, str]] = []
+def prose(page: pathlib.Path) -> list[tuple[int, str]]:
+    """(line_no, line) for every line outside a fenced code block."""
+    found: list[tuple[int, str]] = []
     in_fence = False
-    for i, line in enumerate(LINES, 1):
+    for i, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1):
         if re.match(r"^\s*```", line):
             in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        if m := re.match(r"^(#{1,6})\s+(.*)$", line):
-            found.append((len(m.group(1)), i, m.group(2)))
+        elif not in_fence:
+            found.append((i, line))
     return found
 
 
-def internal_links() -> list[tuple[int, str]]:
+def code_blocks(page: pathlib.Path) -> list[str]:
+    return re.findall(r"^```.*?^```", page.read_text(encoding="utf-8"), re.M | re.S)
+
+
+def headings(page: pathlib.Path) -> list[tuple[int, int, str]]:
+    """(level, line_no, text) for every heading on the page."""
     return [
-        (i, m.group(1))
-        for i, line in enumerate(LINES, 1)
-        for m in re.finditer(r"\[[^\]]*\]\(#([^)]+)\)", line)
+        (len(m.group(1)), i, m.group(2))
+        for i, line in prose(page)
+        if (m := re.match(r"^(#{1,6})\s+(.*)$", line))
     ]
 
 
-HEADINGS = headings()
-SLUGS = [slug(text) for _, _, text in HEADINGS]
+def links(page: pathlib.Path) -> list[tuple[int, str]]:
+    """(line_no, target) for every Markdown link and every HTML image source on the page."""
+    return [
+        (i, m.group(1) or m.group(2))
+        for i, line in prose(page)
+        for m in re.finditer(r"\]\(([^)\s]+)\)|\bsrc(?:set)?=\"([^\"]+)\"", line)
+    ]
 
 
-@pytest.mark.parametrize(("line", "anchor"), internal_links())
-def test_every_internal_link_resolves(line, anchor):
-    assert anchor in SLUGS, f"README:{line} links to #{anchor}, which is not a heading"
+def slugs(page: pathlib.Path) -> list[str]:
+    return [slug(text) for _, _, text in headings(page)]
 
 
-def test_no_two_headings_share_a_slug():
-    dupes = {s for s in SLUGS if SLUGS.count(s) > 1}
+LOCAL_LINKS = [
+    (page, line, target)
+    for page in PAGES
+    for line, target in links(page)
+    if not target.startswith(("http://", "https://"))
+]
+
+
+@pytest.mark.parametrize(
+    ("page", "line", "target"), LOCAL_LINKS, ids=lambda v: name(v) if isinstance(v, pathlib.Path) else None
+)
+def test_every_link_resolves(page, line, target):
+    path, _, anchor = target.partition("#")
+    destination = (page.parent / path).resolve() if path else page
+    where = f"{name(page)}:{line} links to {target}"
+
+    assert destination.is_relative_to(ROOT), f"{where}, which leaves the repository"
+    assert destination.exists(), f"{where}, which does not exist"
+    if anchor:
+        assert anchor in slugs(destination), f"{where}, which is not a heading there"
+
+
+@pytest.mark.parametrize("page", PAGES, ids=name)
+def test_no_two_headings_share_a_slug(page):
+    found = slugs(page)
+    dupes = {s for s in found if found.count(s) > 1}
     assert not dupes, f"duplicate heading slugs make their anchors ambiguous: {dupes}"
 
 
-def test_the_heading_ladder_never_skips_a_level():
+@pytest.mark.parametrize("page", PAGES, ids=name)
+def test_the_heading_ladder_never_skips_a_level(page):
     previous = 0
-    for level, line, text in HEADINGS:
+    for level, line, text in headings(page):
         if previous:
-            assert level <= previous + 1, f"README:{line} jumps to h{level}: {text!r}"
+            assert level <= previous + 1, f"{name(page)}:{line} jumps to h{level}: {text!r}"
         previous = level
 
 
-def test_every_section_is_listed_in_the_contents():
-    linked = {anchor for _, anchor in internal_links()}
-    missing = [
-        text for level, _, text in HEADINGS
-        if level > 1 and slug(text) not in linked
-    ]
-    assert not missing, f"sections absent from the Contents: {missing}"
+@pytest.mark.parametrize("page", PAGES, ids=name)
+def test_there_is_exactly_one_h1(page):
+    assert sum(1 for level, _, _ in headings(page) if level == 1) == 1
 
 
-def test_there_is_exactly_one_h1():
-    assert sum(1 for level, _, _ in HEADINGS if level == 1) == 1
+def test_every_guide_is_one_link_from_the_readme():
+    """The README no longer holds the reference, so it has to lead to all of it."""
+    linked = {target.partition("#")[0] for _, target in links(README_PATH)}
+    missing = [name(guide) for guide in GUIDES if name(guide) not in linked]
+    assert not missing, f"README.md links to no part of: {missing}"
 
 
 # ── Badges ────────────────────────────────────────────────────────────────────
@@ -149,7 +185,14 @@ def test_the_ci_matrix_matches_the_python_classifiers():
 # ── Counted facts ─────────────────────────────────────────────────────────────
 # A name that goes stale takes something with it — an import fails, a link 404s. A
 # *count* takes nothing: add a hook and the sentence claiming there are fourteen simply
-# becomes untrue, in two files, with everything still passing.
+# becomes untrue, in every file that says it, with everything still passing.
+
+# Where the hook count is stated, and how each file words it.
+HOOK_COUNTS = [
+    (README_PATH, r"(\d+) hook points"),
+    # pyproject explains its B027 ignore by the count.
+    (ROOT / "pyproject.toml", r"The (\d+) lifecycle hooks"),
+]
 
 
 def lifecycle_hooks() -> list[str]:
@@ -166,17 +209,12 @@ def lifecycle_hooks() -> list[str]:
     ]
 
 
-def test_the_readme_and_pyproject_agree_with_the_class_on_how_many_hooks_there_are():
+@pytest.mark.parametrize(("path", "pattern"), HOOK_COUNTS, ids=[name(p) for p, _ in HOOK_COUNTS])
+def test_every_stated_hook_count_matches_the_class(path, pattern):
     hooks = len(lifecycle_hooks())
-
-    readme = re.search(r"(\d+) hook points", README)
-    assert readme, "the README no longer says how many hook points there are"
-    assert int(readme.group(1)) == hooks, f"the README miscounts the hooks — there are {hooks}"
-
-    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    stated = re.search(r"The (\d+) lifecycle hooks", pyproject)
-    assert stated, "pyproject no longer explains the B027 ignore by the hook count"
-    assert int(stated.group(1)) == hooks, f"pyproject miscounts the hooks — there are {hooks}"
+    stated = re.search(pattern, path.read_text(encoding="utf-8"))
+    assert stated, f"{name(path)} no longer says how many hooks there are"
+    assert int(stated.group(1)) == hooks, f"{name(path)} miscounts the hooks — there are {hooks}"
 
 
 # ── Docstrings ────────────────────────────────────────────────────────────────

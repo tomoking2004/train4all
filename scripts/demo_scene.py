@@ -1,5 +1,5 @@
 """
-The staged run behind the README's dashboard images.
+The staged run behind the dashboard images in the README and ``docs/``.
 
 A 40-epoch, 10-class image-classification job (≈159k train / 20k val images, batch
 256) fine-tuning a ResNet-50 on an RTX 4090 / Ryzen 9 workstation. The hardware and
@@ -15,7 +15,7 @@ it. The Quick Start's own image is a different thing entirely: a *real* run, sho
 ``shoot.py``.
 
 ``demo_dashboard.py`` (look at it) and ``shoot.py`` (photograph it) both read from
-here, so the live page and the README's images can never disagree.
+here, so the live page and the images can never disagree.
 """
 
 import math
@@ -47,7 +47,7 @@ PHASES = [
     PhaseSpec("val", steps=VAL_STEPS),
 ]
 
-# ── The host — declared once, and the same in every README image ──────────────
+# ── The host — declared once, and the same in every image ─────────────────────
 # The one fact in the images that is *declared* rather than measured. Every image
 # has to agree on the machine (a reader compares them), and the dashboard's GPU
 # meter and it/s readout only mean anything on a GPU — so a single reference

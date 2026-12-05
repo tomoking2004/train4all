@@ -1,5 +1,5 @@
 """
-Shoot the four README images into ``assets/``.
+Shoot the four documentation images into ``assets/``.
 
     pip install playwright pillow torchvision   # drives the installed Edge; no browser download
     python scripts/shoot.py                     # → assets/  (about two minutes)
@@ -70,7 +70,7 @@ SCALE = 2                      # supersample, then resample down — crisp hairl
 DASH_W, DASH_H = 2048, 1152    # 16:9 — the screen's own ratio
 SETTLE_MS = 1800               # the bars ease to their widths over 0.5 s; let them land
 
-# The README frames the dashboard on its headline, live readings and four charts.
+# The shots frame the dashboard on its headline, live readings and four charts.
 # Cropping there would slice whatever the 16:9 cut happens to land on, so the page is
 # asked to *end* there instead: the run's other charts and the closing tables are
 # hidden, and a bottom gutter closes the image. The charts stand in the
@@ -272,7 +272,7 @@ def console_frame(browser) -> None:
 
 
 def main() -> None:
-    print("shooting the README images…")
+    print("shooting the documentation images…")
     started = time.time()
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="msedge")

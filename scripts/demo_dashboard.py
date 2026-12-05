@@ -11,7 +11,7 @@ live readings, and the step-loss strip chart at a full window — and holds ther
 ``T`` in the page for light / dark; press Enter in the terminal for the completed
 view (the run bar full, the best epoch marked on full curves).
 
-The README's images are *not* taken here — ``shoot.py`` drives this same staged run
+The documentation's images are *not* taken here — ``shoot.py`` drives this same staged run
 through a real browser and writes them straight to ``assets/``. The page itself is
 written to a temp folder that is removed on exit; no run is left beside the scripts.
 """

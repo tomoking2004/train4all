@@ -1,8 +1,8 @@
 """The lifecycle hooks, and the checkpoint dict protocol they lean on.
 
 `on_save_checkpoint(ckpt)` / `on_load_checkpoint(ckpt)` are the documented way to
-round-trip custom state (an EMA, an RNG state) across a resume, and the README
-shows `checkpoint["ema"] = ...` doing it. None of that had a test.
+round-trip custom state (an EMA, an RNG state) across a resume, and the checkpointing
+guide shows `checkpoint["ema"] = ...` doing it. None of that had a test.
 """
 
 import contextlib
@@ -28,7 +28,7 @@ def test_the_checkpoint_behaves_like_a_dict():
 
 
 class WithEMA(TinyTrainer):
-    """Rides custom state across a save/load, exactly as the README shows."""
+    """Rides custom state across a save/load, exactly as the checkpointing guide shows."""
 
     def setup(self) -> None:
         super().setup()
