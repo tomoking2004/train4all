@@ -3,8 +3,9 @@ and the facts restated outside pyproject.
 
 `test_public_api` checks that the documentation *mentions* every public name. This checks
 that those statements hold together: a link to a heading that was renamed, a page nothing
-leads to, a docstring opened against the house style, a badge or a CI matrix still
-repeating a fact pyproject has since changed — exactly the rot nobody notices by reading.
+leads to, a translation that kept an old snippet, a docstring opened against the house
+style, a badge or a CI matrix still repeating a fact pyproject has since changed — exactly
+the rot nobody notices by reading.
 """
 
 import ast
@@ -16,11 +17,13 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 README_PATH = ROOT / "README.md"
+README_JA_PATH = ROOT / "README.ja.md"
 README = README_PATH.read_text(encoding="utf-8")
 
-# The README is the entrance and `docs/` the reference behind it.
+# The README is the entrance and `docs/` the reference behind it; `README.ja.md` is the
+# same entrance in Japanese, leading to the same reference.
 GUIDES = [ROOT / "CONTRIBUTING.md", *sorted((ROOT / "docs").glob("*.md"))]
-PAGES = [README_PATH, *GUIDES]
+PAGES = [README_PATH, README_JA_PATH, *GUIDES]
 
 
 def project_metadata() -> dict:
@@ -122,11 +125,37 @@ def test_there_is_exactly_one_h1(page):
     assert sum(1 for level, _, _ in headings(page) if level == 1) == 1
 
 
-def test_every_guide_is_one_link_from_the_readme():
+@pytest.mark.parametrize("entrance", [README_PATH, README_JA_PATH], ids=name)
+def test_every_guide_is_one_link_from_the_entrance(entrance):
     """The README no longer holds the reference, so it has to lead to all of it."""
-    linked = {target.partition("#")[0] for _, target in links(README_PATH)}
+    linked = {target.partition("#")[0] for _, target in links(entrance)}
     missing = [name(guide) for guide in GUIDES if name(guide) not in linked]
-    assert not missing, f"README.md links to no part of: {missing}"
+    assert not missing, f"{name(entrance)} links to no part of: {missing}"
+
+
+# ── The Japanese entrance ─────────────────────────────────────────────────────
+# A translation is a second copy of every fact on the page, kept by hand. What can be held
+# equal mechanically is held equal here — the code, the sections, where each link leads —
+# so the only way the two can part is in their prose.
+
+
+def test_the_japanese_readme_carries_the_same_code():
+    assert code_blocks(README_JA_PATH) == code_blocks(README_PATH)
+
+
+def test_the_japanese_readme_has_the_same_sections():
+    def levels(page):
+        return [level for level, _, _ in headings(page)]
+
+    assert levels(README_JA_PATH) == levels(README_PATH)
+
+
+def test_the_japanese_readme_leads_to_the_same_places():
+    """Badges, images, guides, and anchors alike — all but the link to the other language."""
+    def targets(page):
+        return [t for _, t in links(page) if t not in ("README.md", "README.ja.md")]
+
+    assert targets(README_JA_PATH) == targets(README_PATH)
 
 
 # ── Badges ────────────────────────────────────────────────────────────────────
@@ -190,6 +219,7 @@ def test_the_ci_matrix_matches_the_python_classifiers():
 # Where the hook count is stated, and how each file words it.
 HOOK_COUNTS = [
     (README_PATH, r"(\d+) hook points"),
+    (README_JA_PATH, r"(\d+) 個のフック"),
     # pyproject explains its B027 ignore by the count.
     (ROOT / "pyproject.toml", r"The (\d+) lifecycle hooks"),
 ]

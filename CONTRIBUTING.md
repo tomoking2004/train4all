@@ -19,7 +19,7 @@ Coverage is a property of the *whole* suite, so its floor is enforced only when 
 
 `ruff check`, `mypy`, and `pytest --cov` run in CI on every push and pull request, on Ubuntu and on Windows, for each Python version this package claims to support. That matrix is not a second list to keep in step by hand: `tests/test_docs.py` holds it equal to pyproject's classifiers, so a version promised in the metadata cannot go untested.
 
-The suite also holds the documentation to the code: every exported name, constructor argument, class constant, and dashboard setting must appear in `README.md` or under `docs/`, or `tests/test_public_api.py` fails. The reference cannot quietly fall behind the thing it describes. `tests/test_docs.py` does the same for the pages themselves — every link between them resolves to a file and a heading that exist.
+The suite also holds the documentation to the code: every exported name, constructor argument, class constant, and dashboard setting must appear in `README.md` or under `docs/`, or `tests/test_public_api.py` fails. The reference cannot quietly fall behind the thing it describes. `tests/test_docs.py` does the same for the pages themselves — every link between them resolves, and `README.ja.md` carries the same code, the same sections, and the same links as `README.md`.
 
 ## Scripts
 

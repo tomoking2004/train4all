@@ -2,6 +2,8 @@
 
 # train4all
 
+English | [日本語](README.ja.md)
+
 [![CI](https://github.com/tomoking2004/train4all/actions/workflows/ci.yml/badge.svg)](https://github.com/tomoking2004/train4all/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.12-blue)
 ![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.0-orange)
