@@ -1,6 +1,6 @@
 # Notifications
 
-A run takes hours, and you are rarely at the machine when it ends. Pass `notify` a function and the trainer calls it once when a run that `train()` started is over — however it ended: finished, stopped early, failed, or interrupted.
+A run takes hours, and you are rarely at the machine when it ends. Pass `notify` a function and the trainer calls it once when a run that `train()` started is over — however it ended: finished, stopped early, failed, or interrupted. A loop of your own (`prepare_run()` and `epoch_iterator()`) never calls it: the run is `train()`'s.
 
 The function receives a `Notice`: a `title` that is enough on its own, and a `body` that answers what you would otherwise have to walk to the machine to find out. The title names the run by its directory — `run`, in the two below.
 

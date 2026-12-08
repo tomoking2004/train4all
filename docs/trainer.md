@@ -285,6 +285,8 @@ for epoch, num_epochs in trainer.epoch_iterator():
         break
 ```
 
+The loop is yours, so what `train()` wraps around it is not there: the [dashboard](dashboard.md), [`notify`](notifications.md), and the `on_run_start`, `on_run_end`, `on_exception`, `on_epoch_start` and `on_epoch_end` hooks belong to `train()` and do nothing here. Phase, step and checkpoint hooks, metrics, and checkpoints work as usual.
+
 For step-level control:
 
 ```python

@@ -180,7 +180,9 @@ class BaseTrainer(abc.ABC):
             A default ``UnifiedLogger`` is created if ``None``.
         dashboard: The live web dashboard. ``True`` enables it with the default
             settings; a :class:`DashboardConfig` enables it with those settings.
-            ``False`` (default) leaves it off.
+            ``False`` (default) leaves it off. The page belongs to :meth:`train`,
+            which opens and closes it: a loop of your own (:meth:`prepare_run`,
+            :meth:`epoch_iterator`) gets no page.
         notify: Called once, with a :class:`Notice`, when a run that
             :meth:`train` started is over — however it ended: finished, stopped
             early, failed, or interrupted. (A call that finds the run already
@@ -1208,7 +1210,11 @@ class BaseTrainer(abc.ABC):
         """
         Yield ``(current_epoch, num_epochs)`` for each training epoch.
 
-        Automatically increments the internal epoch counter.
+        Automatically increments the internal epoch counter. The piece a loop of
+        your own is built around — a loop that keeps the trainer's phases, metrics
+        and checkpoints, but not what :meth:`train` itself owns: the dashboard,
+        ``notify``, and the ``on_run_start`` / ``on_run_end`` / ``on_exception`` /
+        ``on_epoch_start`` / ``on_epoch_end`` hooks are not fired for it.
 
         Raises:
             ValueError: If ``num_epochs`` was not set on the trainer.

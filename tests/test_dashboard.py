@@ -14,7 +14,9 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
+from conftest import TinyTrainer, make_loader
 
+from train4all import Phase
 from train4all._dashboard import Dashboard, DashboardConfig, PhaseSpec
 from train4all._dashboard.engine import _CSS, _HTML_SHELL
 
@@ -504,3 +506,24 @@ def test_every_status_a_run_can_rest_in_has_an_ink_in_both_themes():
         inks = {t.removeprefix(COMPOSED_STEM) for t in theme_tokens(theme) if t.startswith(COMPOSED_STEM)}
         resting = modes - moving
         assert resting == inks, f"{theme} and the resting modes disagree on: {sorted(resting ^ inks)}"
+
+
+# ── Who owns the page ─────────────────────────────────────────────────────────
+
+
+def test_a_custom_loop_gets_no_dashboard_page(run_dir, config):
+    # The page belongs to train(): a loop built from prepare_run() and epoch_iterator()
+    # neither opens nor writes it, however the trainer was configured.
+    trainer = TinyTrainer(
+        num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False, dashboard=config,
+    )
+    trainer.prepare_run()
+    train = Phase("train", make_loader(8), training=True)
+    for _epoch, _num_epochs in trainer.epoch_iterator():
+        trainer.execute_phase(train)
+        trainer.finalize_epoch(None)
+        trainer.save_artifacts()
+
+    assert trainer.get_latest_checkpoint_path().exists()
+    assert not (run_dir / config.filename).exists()
+    assert not (run_dir / config.data_filename).exists()
