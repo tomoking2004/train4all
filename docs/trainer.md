@@ -300,12 +300,7 @@ trainer.clear_artifacts()        # delete checkpoints/, metrics/, plots/, dashbo
 
 # Or reset one piece at a time:
 trainer.clear_setup()            # discard models/optimizer/scheduler; next ensure_setup() rebuilds them
-trainer.clear_models()           # drop the model registry alone
-trainer.clear_optimizer()        # drop the optimizer alone
-trainer.clear_scheduler()        # drop the scheduler alone
 trainer.ensure_setup()           # call setup() exactly once; a no-op on later calls
-trainer.reset_seed()             # reseed Python / NumPy / Torch RNGs from `seed`
-trainer.reset_scaler()           # rebuild the AMP GradScaler, discarding fp16 loss-scale adaptation
 ```
 
 ---
@@ -314,15 +309,13 @@ trainer.reset_scaler()           # rebuild the AMP GradScaler, discarding fp16 l
 
 ```python
 trainer.is_run_complete()            # True when current_epoch >= num_epochs
-trainer.is_best_epoch()              # True if this epoch set the best monitored value
 trainer.should_stop_early()          # True if patience is exhausted
 
-trainer.print_status()                  # epoch counter, best monitored value, recent metrics
-trainer.print_config()                  # the resolved config, as written to config.json
-trainer.print_model_summary()           # model names and parameter counts
-trainer.print_env_summary()             # OS, CPU, RAM, GPU, Python, PyTorch versions
-trainer.print_optimization_summary()    # optimizer, scheduler, and gradient accumulation
-trainer.print_schedule_summary(*phases) # the shape of one epoch; train() prints it for you
+trainer.current_epoch                # the epoch in progress, or the last one completed; 0 before the first
+trainer.best_epoch                   # the epoch that set the best monitored value; None before any has
+trainer.best_value                   # that value; None until a best epoch exists
+trainer.optimizer                    # the registered optimizer, or None
+trainer.scheduler                    # the registered scheduler, or None
 ```
 
 The environment, model, and schedule tables are also available as plain dicts — the same values the console banner and the [dashboard](dashboard.md) are built from. `print_dict_tree` renders any dict in the trainer's own tree style:
@@ -391,6 +384,5 @@ The destination must lie outside `run_dir`; a mirror nested inside its own sourc
 ## GPU Utilities
 
 ```python
-trainer.print_gpu_temperature()  # reads temperature via nvidia-smi; warns above _GPU_TEMP_WARN_C
-trainer.empty_cuda_cache()       # gc.collect() + torch.cuda.empty_cache()
+trainer.print_gpu_temperature()  # reads temperature via nvidia-smi; warns above 85 °C
 ```

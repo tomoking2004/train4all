@@ -15,6 +15,7 @@ import torch
 from conftest import TinyTrainer, make_loader
 
 from train4all import Notice, Phase
+from train4all._trainer import base
 
 
 def run(trainer: TinyTrainer) -> None:
@@ -184,18 +185,19 @@ def test_ctrl_c_during_the_notifier_is_the_users_and_carries_the_runs_error(run_
 
 
 @pytest.mark.parametrize("mishap", [RuntimeError("the driver went away"), KeyboardInterrupt()])
-def test_a_finished_run_is_announced_even_if_the_cleanup_after_it_is_cut_short(run_dir, mishap):
+def test_a_finished_run_is_announced_even_if_the_cleanup_after_it_is_cut_short(
+    run_dir, mishap, monkeypatch,
+):
     """Closing the dashboard and releasing the GPU cache come after the last hook: the
     run has finished by then. If one of them raises — or Ctrl-C lands in the page's
     last wait — the notice must still go out, and must still say the run finished."""
     said: list[Notice] = []
 
-    class BadCleanup(TinyTrainer):
-        @staticmethod
-        def empty_cuda_cache() -> None:
-            raise mishap
+    def bad_cleanup() -> None:
+        raise mishap
 
-    trainer = BadCleanup(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=said.append)
+    monkeypatch.setattr(base, "empty_cuda_cache", bad_cleanup)
+    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(type(mishap)):
         run(trainer)
 

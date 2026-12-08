@@ -5,10 +5,11 @@ rest have no caller inside train4all — they exist for the user. That is exactl
 nothing else would notice them breaking.
 """
 
+import pytest
 import torch
 from conftest import TinyTrainer, make_loader
 
-from train4all import Checkpoint, Phase, package_versions
+from train4all import BaseTrainer, Checkpoint, Phase, package_versions
 
 # ── Model management ──────────────────────────────────────────────────────────
 
@@ -199,5 +200,41 @@ def test_print_gpu_temperature_is_quiet_without_cuda(trainer):
     trainer.print_gpu_temperature()      # warns rather than raising, off CUDA
 
 
-def test_empty_cuda_cache_is_safe_without_cuda(trainer):
-    trainer.empty_cuda_cache()
+# ── Observing and the read-only surface ───────────────────────────────────────
+
+
+def test_the_read_only_properties_return_what_the_trainer_holds(trainer):
+    assert trainer.optimizer is None and trainer.scheduler is None
+    assert trainer.current_epoch == 0
+    assert trainer.best_epoch is None
+    assert trainer.best_value is None
+
+    trainer.ensure_setup()
+    assert trainer.optimizer is trainer._optimizer is not None
+
+    trainer.train(Phase("train", make_loader(8), training=True), Phase("val", make_loader(4, seed=1)))
+
+    assert trainer.current_epoch == trainer._current_epoch == 3
+    assert trainer.best_epoch == trainer._best_epoch
+    assert trainer.best_epoch is not None
+    assert trainer.best_value == trainer._best_value
+
+
+def test_the_scheduler_property_returns_the_registered_one(trainer):
+    trainer.ensure_setup()
+    trainer.set_scheduler(torch.optim.lr_scheduler.StepLR, step_size=1)
+
+    assert trainer.scheduler is trainer._scheduler is not None
+
+
+@pytest.mark.parametrize("name", [
+    "amp", "tf32", "run_dir", "debug", "monitor_mode", "accumulation_steps",
+    "optimizer", "scheduler", "current_epoch", "best_epoch", "best_value",
+])
+def test_the_read_only_attributes_refuse_assignment(trainer, name):
+    with pytest.raises(AttributeError):
+        setattr(trainer, name, getattr(trainer, name))
+
+
+def test_the_trainer_has_no_empty_cuda_cache():
+    assert not hasattr(BaseTrainer, "empty_cuda_cache")

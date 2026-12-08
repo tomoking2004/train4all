@@ -37,32 +37,25 @@ Every parameter is optional, and all except `num_epochs` are **keyword-only**, s
 
 ## Class Constants
 
-Settings that belong to a trainer *type* rather than to a run — the run's output layout and the console/dashboard tuning — are **class constants**, not constructor arguments. They are set once per trainer, so override them in your subclass:
+Settings that belong to a trainer *type* rather than to a run — the run's output layout — are **class constants**, not constructor arguments. They are set once per trainer, so override them in your subclass:
 
 ```python
 class MyTrainer(BaseTrainer):
-    _CHECKPOINTS_DIRNAME = "ckpt"   # run/ckpt/ instead of run/checkpoints/
-    _KEY_WIDTH = 40
+    CHECKPOINTS_DIRNAME = "ckpt"   # run/ckpt/ instead of run/checkpoints/
+    LOG_FILENAME = "train.log"
 ```
 
 | Constant | Default | Description |
 | :-- | :-- | :-- |
-| `_CHECKPOINTS_DIRNAME` | `"checkpoints"` | Checkpoint subdirectory of `run_dir`. |
-| `_METRICS_DIRNAME` | `"metrics"` | Metrics subdirectory of `run_dir`. |
-| `_PLOTS_DIRNAME` | `"plots"` | Plots subdirectory of `run_dir`. |
-| `_LOG_FILENAME` | `"log.txt"` | Console log written inside `run_dir`. |
-| `_CONFIG_FILENAME` | `"config.json"` | The file [`from_config`](#saved-config) reads back. |
-| `_CHECKPOINT_LATEST` | `"latest"` | Stem of the every-epoch checkpoint (`latest.pth`). |
-| `_CHECKPOINT_BEST` | `"best"` | Stem of the best-epoch checkpoint (`best.pth`). |
-| `_METRICS_EPOCH` | `"epoch_metrics"` | Stem of the epoch-metrics JSON export. |
-| `_METRICS_STEP` | `"step_metrics"` | Stem of the step-metrics JSON export. |
-| `_TEST_PHASE` | `"test"` | Name of the [phase](trainer.md#phases) the `test(loader)` shorthand builds. Pass `test()` a `Phase` to name it anything else. |
-| `_GPU_TEMP_WARN_C` | `85` | `print_gpu_temperature()` warns above this, in °C. |
-| `_GPU_MEM_TTL_S` | `2.0` | Seconds an `nvidia-smi` memory reading stays cached. |
-| `_KEY_WIDTH` | `32` | Column width for printed metric and summary tables. |
-| `_KEEP_PROGRESS_BAR` | `False` | Keep tqdm bars on screen after each epoch completes. |
-| `_DASH_THROTTLE_S` | `0.5` | Minimum seconds between dashboard step writes. |
-| `_DASH_EXTRA_WAIT_S` | `0.5` | Extra wait after the dashboard is finalized. |
+| `CHECKPOINTS_DIRNAME` | `"checkpoints"` | Checkpoint subdirectory of `run_dir`. |
+| `METRICS_DIRNAME` | `"metrics"` | Metrics subdirectory of `run_dir`. |
+| `PLOTS_DIRNAME` | `"plots"` | Plots subdirectory of `run_dir`. |
+| `LOG_FILENAME` | `"log.txt"` | Console log written inside `run_dir`. |
+| `CONFIG_FILENAME` | `"config.json"` | The file [`from_config`](#saved-config) reads back. |
+| `LATEST_CHECKPOINT_STEM` | `"latest"` | Stem of the every-epoch checkpoint (`latest.pth`). |
+| `BEST_CHECKPOINT_STEM` | `"best"` | Stem of the best-epoch checkpoint (`best.pth`). |
+| `EPOCH_METRICS_STEM` | `"epoch_metrics"` | Stem of the epoch-metrics JSON export. |
+| `STEP_METRICS_STEM` | `"step_metrics"` | Stem of the step-metrics JSON export. |
 
 ---
 

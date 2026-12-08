@@ -7,6 +7,7 @@ second registration, and the rows a summary gives each shape of model.
 """
 
 import pytest
+import torch
 import torch.nn as nn
 from conftest import TinyTrainer
 
@@ -211,6 +212,86 @@ def test_set_attr_binds_the_model_the_trainer_registered(run_dir):
     # The ignore states the premise: `encoder` exists only because `set_attr=True`
     # wrote it, which is the whole of what this test checks.
     assert trainer.encoder is net  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("name", ["train", "optimizer"])
+def test_set_attr_refuses_a_name_the_trainer_already_has(run_dir, name):
+    """A method and a read-only property are the trainer's own; a model must not
+    replace either."""
+    trainer = TinyTrainer(run_dir=run_dir)
+
+    with pytest.raises(ValueError, match=name):
+        trainer.set_model(name, nn.Linear(2, 2), set_attr=True)
+
+    assert name not in trainer.get_model_summary()
+
+
+def test_without_set_attr_the_name_is_never_refused(run_dir):
+    trainer = TinyTrainer(run_dir=run_dir)
+
+    trainer.set_model("train", nn.Linear(2, 2), set_attr=False)
+
+    assert "train" in trainer.get_model_summary()
+    assert callable(trainer.train)
+
+
+def test_set_attr_replaces_the_attribute_when_the_same_name_is_registered_again(run_dir):
+    trainer = TinyTrainer(run_dir=run_dir)
+    first, second = nn.Linear(2, 2), nn.Linear(2, 2)
+
+    trainer.set_model("encoder", first, set_attr=True)
+    trainer.set_model("encoder", second, set_attr=True)
+
+    assert trainer.encoder is second  # type: ignore[attr-defined]
+
+
+def test_set_attr_accepts_a_model_the_trainer_already_holds_under_that_name(run_dir):
+    trainer = TinyTrainer(run_dir=run_dir)
+    net = trainer.net = nn.Linear(2, 2)
+
+    trainer.set_model("net", net, set_attr=True)
+
+    assert trainer.net is net
+
+
+class AttrTrainer(TinyTrainer):
+    """A trainer whose setup binds its model as ``self.net`` through ``set_attr``."""
+
+    def setup(self) -> None:
+        self.set_model("net", nn.Linear(4, 3), set_attr=True)
+        self.set_optimizer(torch.optim.SGD, lr=0.1)
+
+
+def test_clearing_the_setup_removes_the_attributes_set_attr_made(run_dir):
+    trainer = AttrTrainer(run_dir=run_dir)
+    trainer.ensure_setup()
+    assert hasattr(trainer, "net")
+
+    trainer.clear_setup()
+
+    assert not hasattr(trainer, "net")
+
+
+def test_setup_runs_again_on_a_reused_trainer_that_binds_its_models(run_dir):
+    trainer = AttrTrainer(run_dir=run_dir)
+    trainer.ensure_setup()
+    first = trainer.net
+
+    trainer.reset_trainer()
+    trainer.ensure_setup()
+
+    assert trainer.net is not first
+    assert trainer.get_model_summary()
+
+
+def test_clearing_the_setup_leaves_a_name_the_caller_reassigned(run_dir):
+    trainer = AttrTrainer(run_dir=run_dir)
+    trainer.ensure_setup()
+    mine = trainer.net = nn.Linear(1, 1)
+
+    trainer.clear_setup()
+
+    assert trainer.net is mine
 
 
 def test_clearing_the_setup_empties_the_ledger(trainer):

@@ -46,11 +46,29 @@ def public_members(cls: type) -> list[str]:
     return sorted(n for n in dir(cls) if not n.startswith("_"))
 
 
-def class_constants() -> list[str]:
+def class_constants(*, public: bool) -> list[str]:
+    """The upper-case, non-callable class attributes: those without the underscore
+    (the output layout, meant to be overridden) or those with it (internal tunables)."""
     return sorted(
         n for n, v in vars(BaseTrainer).items()
-        if n.startswith("_") and n[1:2].isupper() and not callable(v)
+        if n.lstrip("_").isupper() and n.startswith("_") != public and not callable(v)
     )
+
+
+OVERRIDE_POINTS = {
+    "setup", "compute_loss", "compute_metrics", "compute_test_metrics", "get_batch_weight",
+}
+
+
+def public_callables() -> dict[str, object]:
+    """What `BaseTrainer` defines itself as a public method — properties and constants
+    excluded — as it sits in the class body, so a static or class method keeps its wrapper."""
+    return {
+        n: v for n, v in vars(BaseTrainer).items()
+        if not n.startswith("_")
+        and (callable(v) or isinstance(v, (classmethod, staticmethod)))
+        and not isinstance(v, property)
+    }
 
 
 @pytest.mark.parametrize("name", sorted(train4all.__all__))
@@ -97,9 +115,29 @@ def test_every_constructor_argument_is_documented(name):
     assert documented(name), f"BaseTrainer({name}=...) is absent from the documentation"
 
 
-@pytest.mark.parametrize("name", class_constants())
-def test_every_class_constant_is_documented(name):
+@pytest.mark.parametrize("name", class_constants(public=True))
+def test_every_public_class_constant_is_documented(name):
     assert documented(name), f"BaseTrainer.{name} is overridable but absent from the documentation"
+
+
+@pytest.mark.parametrize("name", class_constants(public=False))
+def test_no_internal_class_constant_is_documented(name):
+    assert not documented(name), f"BaseTrainer.{name} is internal but the documentation names it"
+
+
+def test_the_class_constants_are_found_on_both_sides():
+    """The two parametrized tests above are vacuous if the split finds nothing."""
+    assert len(class_constants(public=True)) == 9
+    assert {"_KEY_WIDTH", "_DASH_THROTTLE_S"} <= set(class_constants(public=False))
+
+
+def test_every_public_method_is_final_except_the_override_points():
+    methods = public_callables()
+    hooks = {n for n in methods if n.startswith("on_")}
+    assert set(methods) >= OVERRIDE_POINTS and hooks, "the override points were not found"
+
+    open_ = sorted(n for n, v in methods.items() if getattr(v, "__final__", False) is not True)
+    assert open_ == sorted(OVERRIDE_POINTS | hooks)
 
 
 @pytest.mark.parametrize("name", sorted(DashboardConfig.__dataclass_fields__))

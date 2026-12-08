@@ -17,13 +17,6 @@ path  = trainer.export_step_metrics()                     # writes metrics/step_
 
 # Resetting
 trainer.clear_metrics()                                   # reset both epoch and step tables
-
-# Output paths
-trainer.get_epoch_metrics_path()                          # run/metrics/epoch_metrics.json
-trainer.get_step_metrics_path()                           # run/metrics/step_metrics.json
-trainer.get_metrics_path("custom")                        # run/metrics/custom.json
-trainer.get_metric_plot_path("loss", phase_name="train", prefix="step")
-                                                          # run/plots/step_loss_train.png
 ```
 
 ---
@@ -79,4 +72,4 @@ MetricStore.accumulate(accumulated, {"loss": 0.7}, weight=32)
 MetricStore.average(accumulated, 32)            # {"loss": 0.7}
 ```
 
-Where a file goes is not the store's decision. A run directory's layout belongs to the trainer that owns it, so every method that writes is handed the path — or, for one plot per metric, the function that builds one. That is why `save_epoch_plots` takes a callable rather than a directory, and why the trainer hands it `get_metric_plot_path` from the list above.
+Where a file goes is not the store's decision. A run directory's layout belongs to the trainer that owns it, so every method that writes is handed the path — or, for one plot per metric, the function that builds one. That is why `save_epoch_plots` takes a callable rather than a directory.

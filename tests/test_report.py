@@ -160,8 +160,8 @@ def test_the_column_the_report_is_built_with_is_the_column_it_prints(lines):
 
 
 def test_the_trainer_prints_its_banners_through_the_report(trainer, capsys):
-    trainer.print_status()
-    trainer.print_schedule_summary(Phase("train", make_loader(8), training=True))
+    trainer._print_status()
+    trainer._print_schedule_summary(Phase("train", make_loader(8), training=True))
 
     out = capsys.readouterr().out
     assert "📋 Status" in out and "🗓️  Schedule" in out
@@ -177,20 +177,20 @@ def test_a_logger_swapped_after_construction_still_receives_the_banners(trainer)
             collected.append(msg or "")
 
     trainer.logger = Collector()
-    trainer.print_status()
+    trainer._print_status()
 
     assert any("📋 Status" in line for line in collected)
 
 
 def test_a_subclass_widening_the_column_widens_its_banners(run_dir, capsys):
-    """`_KEY_WIDTH` is documented as overridable, so the report has to be built from
+    """`_KEY_WIDTH` is a class-level tunable, so the report has to be built from
     whatever the class says rather than from the shared default."""
     class Wide(TinyTrainer):
         _KEY_WIDTH = 64
 
     def colon_of(t) -> int:
         capsys.readouterr()
-        t.print_status()
+        t._print_status()
         return min(
             line.index(":") for line in capsys.readouterr().out.splitlines() if ":" in line
         )

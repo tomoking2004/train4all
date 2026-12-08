@@ -82,7 +82,7 @@ def test_artifacts_are_written_for_every_recorded_phase(trainer):
         Phase("train", make_loader(8), training=True),
         Phase("val", make_loader(8)),
     )
-    assert trainer.get_epoch_metrics_path().exists()
+    assert trainer._get_epoch_metrics_path().exists()
     assert (trainer.run_dir / "plots" / "loss.png").exists()
     assert (trainer.run_dir / "plots" / "accuracy.png").exists()
 

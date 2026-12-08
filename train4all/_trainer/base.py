@@ -29,7 +29,7 @@ from datetime import datetime
 from functools import partial, wraps
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Self, cast
+from typing import Any, Self, cast, final
 
 import numpy as np
 import torch
@@ -189,33 +189,29 @@ class BaseTrainer(abc.ABC):
             must not take the run, or the run's own error, with it.
     """
 
-    # Class-level constants — override in a subclass to customize.
+    # The output layout — where a run's files go. Public: override in a subclass
+    # to change it.
 
     # ── Output layout: subdirectories of ``run_dir`` ──────────────────────────
-    _CHECKPOINTS_DIRNAME: str = "checkpoints"
-    _METRICS_DIRNAME: str     = "metrics"
-    _PLOTS_DIRNAME: str       = "plots"
+    CHECKPOINTS_DIRNAME: str = "checkpoints"
+    METRICS_DIRNAME: str     = "metrics"
+    PLOTS_DIRNAME: str       = "plots"
 
     # ── Output layout: file names ─────────────────────────────────────────────
-    _LOG_FILENAME: str    = "log.txt"
-    _CONFIG_FILENAME: str = "config.json"
+    LOG_FILENAME: str    = "log.txt"
+    CONFIG_FILENAME: str = "config.json"
 
     # ── Checkpoint file stems ─────────────────────────────────────────────────
     # The on-disk format itself lives in :class:`Checkpoint` (the schema and its
     # version are owned there); these are only the file names under the run.
-    _CHECKPOINT_LATEST: str = "latest"
-    _CHECKPOINT_BEST: str   = "best"
+    LATEST_CHECKPOINT_STEM: str = "latest"
+    BEST_CHECKPOINT_STEM: str   = "best"
 
     # ── Metrics file stems ────────────────────────────────────────────────────
-    _METRICS_EPOCH: str = "epoch_metrics"
-    _METRICS_STEP: str  = "step_metrics"
+    EPOCH_METRICS_STEM: str = "epoch_metrics"
+    STEP_METRICS_STEM: str  = "step_metrics"
 
-    # ── Name of the phase ``test(loader)`` builds ─────────────────────────────
-    # Only the default name of the shorthand's phase — the behaviour (no gradients,
-    # ``compute_test_metrics``) travels in the :class:`Phase` that shorthand builds,
-    # not in a lookup keyed off this string. Pass ``test()`` a Phase to name it
-    # anything else.
-    _TEST_PHASE: str = "test"
+    # Internal tunables — not part of the public API, and free to change.
 
     # ── GPU probe tunables ────────────────────────────────────────────────────
     _GPU_TEMP_WARN_C: int = 85   # warn above this GPU temperature (°C)
@@ -269,14 +265,14 @@ class BaseTrainer(abc.ABC):
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.max_grad_norm = max_grad_norm
-        self.accumulation_steps = self._validate_accumulation_steps(accumulation_steps)
-        self.amp = amp
-        self.tf32 = tf32
+        self._accumulation_steps = self._validate_accumulation_steps(accumulation_steps)
+        self._amp = amp
+        self._tf32 = tf32
 
         # ── Early stopping / monitoring ───────────────────────────────────────
         self.patience = patience
         self.monitor = monitor
-        self.monitor_mode = self._validate_monitor_mode(monitor_mode)
+        self._monitor_mode = self._validate_monitor_mode(monitor_mode)
         self.monitor_phase = monitor_phase
 
         # ── Device / reproducibility ──────────────────────────────────────────
@@ -292,11 +288,11 @@ class BaseTrainer(abc.ABC):
         self.seed = seed
 
         # ── Persistence ───────────────────────────────────────────────────────
-        self.run_dir = Path(run_dir)
+        self._run_dir = Path(run_dir)
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        self._checkpoints_dir = self.run_dir / self._CHECKPOINTS_DIRNAME
-        self._metrics_dir     = self.run_dir / self._METRICS_DIRNAME
-        self._plots_dir       = self.run_dir / self._PLOTS_DIRNAME
+        self._checkpoints_dir = self.run_dir / self.CHECKPOINTS_DIRNAME
+        self._metrics_dir     = self.run_dir / self.METRICS_DIRNAME
+        self._plots_dir       = self.run_dir / self.PLOTS_DIRNAME
         self.run_snapshot_dir = Path(run_snapshot_dir) if run_snapshot_dir else None
         self.run_snapshot_exclude = run_snapshot_exclude
         self.resume = resume
@@ -309,7 +305,7 @@ class BaseTrainer(abc.ABC):
         # ── Display / logging ─────────────────────────────────────────────────
         self.progress_bar = progress_bar
         self.progress_bar_metrics = progress_bar_metrics
-        self.debug = debug
+        self._debug = debug
         self.logger = logger or self._create_default_logger()
         if notify is not None and not callable(notify):
             raise TypeError(f"notify must be a function taking the Notice; got {notify!r}")
@@ -320,6 +316,9 @@ class BaseTrainer(abc.ABC):
 
         # ── Internal: models / optimization objects ───────────────────────────
         self._models = ModelLedger()
+        # The attributes ``set_model(set_attr=True)`` created on the trainer, and the
+        # model each was given (see ``_clear_models``).
+        self._model_attrs: dict[str, nn.Module] = {}
         self._optimizer: Optimizer | None = None
         self._scheduler: _Scheduler | None = None
 
@@ -360,9 +359,9 @@ class BaseTrainer(abc.ABC):
         # ── Internal: AMP / TF32 (depends on the attributes set above) ────────
         # AMP resolves to state the step loop reads on every batch; TF32 resolves
         # to global torch flags, so it keeps nothing. _init_tf32 runs after
-        # reset_seed, whose cuDNN determinism flags it may relax.
+        # _reset_seed, whose cuDNN determinism flags it may relax.
         self._amp_enabled, self._amp_dtype, self._scaler = self._init_amp()
-        self.reset_seed()  # applies self.seed to the RNGs when set
+        self._reset_seed()  # applies self.seed to the RNGs when set
         self._init_tf32()
 
         # Reproducibility config — only the arguments the caller actually
@@ -672,6 +671,7 @@ class BaseTrainer(abc.ABC):
 
     # ── Main Training Workflow ────────────────────────────────────────────────
 
+    @final
     def train(self, *phases: Phase) -> None:
         """
         Train the model for the configured number of epochs.
@@ -718,7 +718,7 @@ class BaseTrainer(abc.ABC):
             self.print("\n⏹️  Early stopping condition already met. No training will run.\n")
             return
 
-        self.print_schedule_summary(*phases)
+        self._print_schedule_summary(*phases)
         self._dash_init(phases)
 
         start_time = datetime.now()
@@ -783,11 +783,12 @@ class BaseTrainer(abc.ABC):
         # says the run finished.
         try:
             self._dash_finalize()
-            self.empty_cuda_cache()
+            empty_cuda_cache()
             self.print(f"\n✅ Training completed. Duration: {str(duration).split('.')[0]}\n")
         finally:
             self._notify(start_time, num_epochs)
 
+    @final
     @_require_setup
     def test(
         self,
@@ -803,7 +804,7 @@ class BaseTrainer(abc.ABC):
         DataLoader is shorthand for the canonical test phase::
 
             trainer.test(test_loader)
-            trainer.test(Phase(self._TEST_PHASE, test_loader,
+            trainer.test(Phase("test", test_loader,
                                metric_fn=self.compute_test_metrics))  # the same
 
         Pass a :class:`~train4all.Phase` to say anything the shorthand cannot —
@@ -821,7 +822,7 @@ class BaseTrainer(abc.ABC):
 
         Args:
             phase: The phase to evaluate, or a DataLoader for the canonical test
-                phase (named :attr:`_TEST_PHASE`, carrying ``compute_test_metrics``).
+                phase (named ``"test"``, carrying ``compute_test_metrics``).
             use_best: Load the best **weights** before evaluating. Only the
                 weights are loaded — evaluation never restores the training
                 state or metric history, so it cannot rewind the epoch counter
@@ -832,7 +833,7 @@ class BaseTrainer(abc.ABC):
             Mapping of metric name to value.
         """
         if isinstance(phase, DataLoader):
-            phase = Phase(self._TEST_PHASE, phase, metric_fn=self.compute_test_metrics)
+            phase = Phase("test", phase, metric_fn=self.compute_test_metrics)
 
         if use_best:
             self.print()
@@ -843,9 +844,10 @@ class BaseTrainer(abc.ABC):
         self.print_metrics(metrics, phase.name)
         # Terminal operation, like the end of ``train()`` — release cached
         # blocks now that no further epochs depend on allocator reuse.
-        self.empty_cuda_cache()
+        empty_cuda_cache()
         return metrics
 
+    @final
     @_require_setup
     def execute_phase(
         self,
@@ -874,6 +876,7 @@ class BaseTrainer(abc.ABC):
             self.print_metrics(metrics, phase.name)
         return metrics
 
+    @final
     @_require_setup
     def execute_step(
         self,
@@ -935,8 +938,69 @@ class BaseTrainer(abc.ABC):
         """
         return self._current_phase is not None and self._current_phase.training
 
+    @property
+    def current_epoch(self) -> int:
+        """The 1-based epoch in progress, or the last one completed; ``0`` before the first."""
+        return self._current_epoch
+
+    @property
+    def best_epoch(self) -> int | None:
+        """The epoch that achieved :attr:`best_value`, or ``None`` before any has."""
+        return self._best_epoch
+
+    @property
+    def best_value(self) -> float | None:
+        """The best ``monitor`` value seen so far, or ``None`` before any has been recorded."""
+        return None if self._best_epoch is None else self._best_value
+
+    @property
+    def optimizer(self) -> Optimizer | None:
+        """The optimizer :meth:`set_optimizer` registered, or ``None`` before ``setup()``."""
+        return self._optimizer
+
+    @property
+    def scheduler(self) -> LRScheduler | ReduceLROnPlateau | None:
+        """The scheduler :meth:`set_scheduler` registered, or ``None`` when there is none."""
+        return self._scheduler
+
+    # Constructor arguments the trainer resolved once, at construction: what was
+    # derived from them (the AMP state, the global TF32 flags, the files already
+    # under ``run_dir``, the logger's level) would not follow a later assignment,
+    # so they are read-only.
+
+    @property
+    def accumulation_steps(self) -> int:
+        """The number of steps gradients are accumulated over. Read-only."""
+        return self._accumulation_steps
+
+    @property
+    def amp(self) -> bool | str | None:
+        """The ``amp`` argument as given to the constructor. Read-only."""
+        return self._amp
+
+    @property
+    def tf32(self) -> bool | None:
+        """The ``tf32`` argument as given to the constructor. Read-only."""
+        return self._tf32
+
+    @property
+    def monitor_mode(self) -> str:
+        """``"min"`` or ``"max"`` — which direction of ``monitor`` is better. Read-only."""
+        return self._monitor_mode
+
+    @property
+    def run_dir(self) -> Path:
+        """The output directory of this run. Read-only."""
+        return self._run_dir
+
+    @property
+    def debug(self) -> bool:
+        """Whether debug-level logging was requested. Read-only."""
+        return self._debug
+
     # ── Setup & State ─────────────────────────────────────────────────────────
 
+    @final
     def prepare_run(self) -> None:
         """Prepare the trainer for a new run.
 
@@ -954,35 +1018,39 @@ class BaseTrainer(abc.ABC):
             # old models). Reset state, then clear the directory, so the two agree.
             self.reset_trainer()
             self.clear_artifacts()
-        self.print_env_summary()
+        self._print_env_summary()
         self.save_config()
-        self.print_config()
+        self._print_config()
         self.ensure_setup()
 
         if self.resume and self.has_latest_checkpoint():
             self.load_latest_checkpoint()
 
-        self.print_model_summary()
-        self.print_optimization_summary()
-        self.print_status()
+        self._print_model_summary()
+        self._print_optimization_summary()
+        self._print_status()
 
+    @final
     def ensure_setup(self) -> None:
         """Call ``setup()`` exactly once; subsequent calls are no-ops."""
         if not self._setup_done:
             self.setup()
             self._setup_done = True
 
+    @final
     def clear_setup(self) -> None:
         """Discard all resources created by ``setup()``.
 
-        Clears models, optimizer, and scheduler, and marks setup as
+        Clears models, optimizer, and scheduler — and the ``self.<name>``
+        attributes ``set_model(set_attr=True)`` created — and marks setup as
         incomplete so the next call to ``ensure_setup()`` rebuilds them.
         """
-        self.clear_models()
-        self.clear_optimizer()
-        self.clear_scheduler()
+        self._clear_models()
+        self._clear_optimizer()
+        self._clear_scheduler()
         self._setup_done = False
 
+    @final
     def reset_trainer(self) -> None:
         """Reset the trainer to its freshly constructed state.
 
@@ -999,10 +1067,10 @@ class BaseTrainer(abc.ABC):
         self.clear_cache()
         # The RNGs and the scaler's fp16 loss scale would otherwise carry over;
         # the transient _cycle_weight / _last_dash_write / _dash_skipped reset on use.
-        self.reset_seed()
-        self.reset_scaler()
+        self._reset_seed()
+        self._reset_scaler()
 
-    def reset_seed(self) -> None:
+    def _reset_seed(self) -> None:
         """Apply the configured ``seed`` to the Python, NumPy, and Torch RNGs.
 
         Called from ``__init__`` to seed the first run and from
@@ -1024,7 +1092,7 @@ class BaseTrainer(abc.ABC):
         elif self.device.type == "mps":
             torch.mps.manual_seed(seed)
 
-    def reset_scaler(self) -> None:
+    def _reset_scaler(self) -> None:
         """Re-initialize the AMP ``GradScaler``, preserving whether it is enabled.
 
         Its fp16 loss scale adapts during training; rebuilding discards that
@@ -1033,6 +1101,7 @@ class BaseTrainer(abc.ABC):
         """
         self._scaler = torch.amp.GradScaler(enabled=self._scaler.is_enabled())
 
+    @final
     def clear_artifacts(self) -> None:
         """Delete this run's checkpoints, metrics, plots, and dashboard files from
         ``run_dir``.
@@ -1053,6 +1122,7 @@ class BaseTrainer(abc.ABC):
 
     # ── Epoch Control ─────────────────────────────────────────────────────────
 
+    @final
     def epoch_iterator(self) -> Iterator[tuple[int, int]]:
         """
         Yield ``(current_epoch, num_epochs)`` for each training epoch.
@@ -1067,6 +1137,7 @@ class BaseTrainer(abc.ABC):
             self._current_epoch += 1
             yield self._current_epoch, num_epochs
 
+    @final
     def finalize_epoch(self, monitor_value: float | None = None) -> None:
         """
         Update early-stopping state and step the scheduler.
@@ -1088,6 +1159,7 @@ class BaseTrainer(abc.ABC):
         self._best_epoch = None
         self._epochs_no_improve = 0
 
+    @final
     def is_run_complete(self) -> bool:
         """Return ``True`` if the epoch counter has reached ``num_epochs``.
 
@@ -1095,16 +1167,18 @@ class BaseTrainer(abc.ABC):
         """
         return self.num_epochs is not None and self._current_epoch >= self.num_epochs
 
-    def is_best_epoch(self) -> bool:
+    def _is_best_epoch(self) -> bool:
         """Return ``True`` if the current epoch achieved the best ``monitor`` value."""
         return self._current_epoch == self._best_epoch
 
+    @final
     def should_stop_early(self) -> bool:
         """Return ``True`` if the early-stopping patience has been exhausted."""
         return self.patience is not None and self._epochs_no_improve >= self.patience
 
     # ── Model / Optimizer / Scheduler ─────────────────────────────────────────
 
+    @final
     def set_models(
         self,
         models: dict[str, nn.Module],
@@ -1125,6 +1199,7 @@ class BaseTrainer(abc.ABC):
         for name, model in models.items():
             self.set_model(name, model, overwrite=overwrite, set_attr=set_attr, compile=compile)
 
+    @final
     def set_model(
         self,
         name: str,
@@ -1141,25 +1216,53 @@ class BaseTrainer(abc.ABC):
             name: Model name.
             model: Model instance.
             overwrite: Replace an existing entry with the same name.
-            set_attr: Also assign the model as ``self.<name>``.
+            set_attr: Also assign the model as ``self.<name>``. The name must be
+                free: an attribute the trainer already has under it — a method, a
+                property, anything other than this model or the model registered
+                under that name — is never replaced.
             compile: Compile the model in place with ``torch.compile()``
                 (PyTorch 2.0+) for graph-level optimizations. The registered
                 module itself is compiled, so any reference to it runs the
                 optimized graph and checkpoints keep their original keys.
+
+        Raises:
+            ValueError: If ``set_attr=True`` and ``self.<name>`` already exists and
+                is neither *model* nor the model registered as *name*.
         """
         if not overwrite and name in self._models:
             return
+        if set_attr and hasattr(self, name):
+            current, registered = getattr(self, name), self._models.get(name)
+            if current is not model and (registered is None or current is not registered):
+                raise ValueError(
+                    f"set_model({name!r}, set_attr=True) would replace the trainer's own "
+                    f"attribute {name!r}. Register the model under another name, or pass "
+                    "set_attr=False."
+                )
         # Moved here rather than in the ledger, and only past the guard above: where a
         # model runs is the trainer's decision, and a skipped call moves nothing.
         model = model.to(self.device)
         self._models.register(name, model, compile=compile)
         if set_attr:
+            # The attribute is the trainer's to remove later only if this method made
+            # it: either the name was free, or it still holds what an earlier call put
+            # there. One the caller assigned themselves stays theirs.
+            created = not hasattr(self, name) or self._model_attrs.get(name) is getattr(self, name)
             setattr(self, name, model)
+            if created:
+                self._model_attrs[name] = model
 
-    def clear_models(self) -> None:
-        """Remove all registered models."""
+    def _clear_models(self) -> None:
+        """Remove all registered models, and the attributes ``set_attr`` created for them."""
+        for name, model in self._model_attrs.items():
+            # Only while it still holds what ``set_model`` put there: a name
+            # reassigned since is the caller's, and is left alone.
+            if self.__dict__.get(name) is model:
+                delattr(self, name)
+        self._model_attrs.clear()
         self._models.clear()
 
+    @final
     def set_optimizer(
         self,
         optimizer: Optimizer | Callable[..., Optimizer],
@@ -1228,10 +1331,11 @@ class BaseTrainer(abc.ABC):
                 defaults["lr"] = self.learning_rate
         self._optimizer = optimizer(params, **(defaults | kwargs))
 
-    def clear_optimizer(self) -> None:
+    def _clear_optimizer(self) -> None:
         """Remove the current optimizer."""
         self._optimizer = None
 
+    @final
     def set_scheduler(
         self,
         scheduler: _Scheduler | Callable[..., _Scheduler],
@@ -1280,10 +1384,11 @@ class BaseTrainer(abc.ABC):
             )
         self._scheduler = scheduler(self._optimizer, **kwargs)
 
-    def clear_scheduler(self) -> None:
+    def _clear_scheduler(self) -> None:
         """Remove the current scheduler."""
         self._scheduler = None
 
+    @final
     def get_trainable_params(
         self,
         targets: ModuleSpec | None = None,
@@ -1302,14 +1407,17 @@ class BaseTrainer(abc.ABC):
         """
         return self._models.trainable_params(targets, exclude_targets)
 
+    @final
     def freeze(self, targets: ModuleSpec) -> None:
         """Disable gradients for the specified model(s)."""
         self._models.set_requires_grad(targets, False)
 
+    @final
     def unfreeze(self, targets: ModuleSpec) -> None:
         """Enable gradients for the specified model(s)."""
         self._models.set_requires_grad(targets, True)
 
+    @final
     def reset_parameters(self, targets: ModuleSpec | None = None) -> None:
         """
         Reset parameters of the specified model(s).
@@ -1324,6 +1432,7 @@ class BaseTrainer(abc.ABC):
 
     # ── Checkpoints ───────────────────────────────────────────────────────────
 
+    @final
     def save_artifacts(
         self,
         *,
@@ -1350,6 +1459,7 @@ class BaseTrainer(abc.ABC):
             self.export_step_metrics(metric_names=metric_names, phase_names=phase_names)
             self._dash_heartbeat()
 
+    @final
     @_require_setup
     def save_checkpoints(self) -> None:
         """Save the latest, best, and periodic (if configured) checkpoints.
@@ -1369,7 +1479,7 @@ class BaseTrainer(abc.ABC):
         # source, serialize again rather than copy a stale file over ``best.pth``.
         source = latest_path if written else None
 
-        if self.is_best_epoch():
+        if self._is_best_epoch():
             best_path = self.get_best_checkpoint_path()
             self._write_checkpoint(
                 best_path, checkpoint, f"🏆 Best checkpoint saved: {best_path.name}", source=source,
@@ -1383,6 +1493,7 @@ class BaseTrainer(abc.ABC):
                 source=source,
             )
 
+    @final
     @_require_setup
     def save_checkpoint(self, path: Path | str) -> None:
         """
@@ -1394,6 +1505,7 @@ class BaseTrainer(abc.ABC):
         path = Path(path)
         self._write_checkpoint(path, self._build_checkpoint(), f"💾 Checkpoint saved: {path.name}")
 
+    @final
     @_require_setup
     def save_weights(self, path: Path | str) -> None:
         """
@@ -1408,6 +1520,7 @@ class BaseTrainer(abc.ABC):
             f"💾 Model weights saved: {path.name}",
         )
 
+    @final
     def backup_checkpoint(self, path: Path | str) -> None:
         """
         Copy a checkpoint file, appending ``.bak`` to the filename.
@@ -1423,6 +1536,7 @@ class BaseTrainer(abc.ABC):
         copy_file(path, backup_path)
         self.print(f"📦 Backup created: {backup_path.name}")
 
+    @final
     @_require_setup
     def load_checkpoint(
         self,
@@ -1441,6 +1555,7 @@ class BaseTrainer(abc.ABC):
         """
         self._load_checkpoint(Path(path), "💾 Loading checkpoint", strict=strict, key_map=key_map)
 
+    @final
     @_require_setup
     def load_weights(
         self,
@@ -1462,11 +1577,13 @@ class BaseTrainer(abc.ABC):
             strict=strict, key_map=key_map, weights_only=True,
         )
 
+    @final
     @_require_setup
     def load_latest_checkpoint(self) -> None:
         """Load the most recently saved checkpoint."""
         self._load_checkpoint(self.get_latest_checkpoint_path(), "💾 Loading latest checkpoint")
 
+    @final
     @_require_setup
     def load_best_checkpoint(self) -> None:
         """Load the full checkpoint from the best validation epoch.
@@ -1479,6 +1596,7 @@ class BaseTrainer(abc.ABC):
         """
         self._load_checkpoint(self.get_best_checkpoint_path(), "🏆 Loading best checkpoint")
 
+    @final
     @_require_setup
     def load_best_weights(self) -> None:
         """Load only the model weights from the best checkpoint.
@@ -1491,6 +1609,7 @@ class BaseTrainer(abc.ABC):
             self.get_best_checkpoint_path(), "🏆 Loading best weights", weights_only=True
         )
 
+    @final
     def exclude_from_checkpoint(self, names: str | list[str]) -> None:
         """
         Exclude model(s) from future checkpoints.
@@ -1508,6 +1627,7 @@ class BaseTrainer(abc.ABC):
             raise ValueError(f"Unregistered model(s) cannot be excluded: {invalid}")
         self._ckpt_excludes.update(names)
 
+    @final
     def update_checkpoint_extras(self, extras: dict[str, Any]) -> None:
         """
         Add or overwrite entries in the checkpoint ``extras`` dict.
@@ -1517,6 +1637,7 @@ class BaseTrainer(abc.ABC):
         """
         self._ckpt_extras.update(extras)
 
+    @final
     def get_checkpoint_extras(self) -> dict[str, Any]:
         """Return a copy of the checkpoint ``extras`` dict.
 
@@ -1527,28 +1648,34 @@ class BaseTrainer(abc.ABC):
         """
         return dict(self._ckpt_extras)
 
+    @final
     def has_latest_checkpoint(self) -> bool:
         """Return ``True`` if ``latest.pth`` exists."""
         return self.get_latest_checkpoint_path().exists()
 
+    @final
     def has_best_checkpoint(self) -> bool:
         """Return ``True`` if ``best.pth`` exists."""
         return self.get_best_checkpoint_path().exists()
 
+    @final
     def get_latest_checkpoint_path(self) -> Path:
         """Return the path to the latest checkpoint."""
-        return self.get_checkpoint_path(self._CHECKPOINT_LATEST)
+        return self.get_checkpoint_path(self.LATEST_CHECKPOINT_STEM)
 
+    @final
     def get_best_checkpoint_path(self) -> Path:
         """Return the path to the best checkpoint."""
-        return self.get_checkpoint_path(self._CHECKPOINT_BEST)
+        return self.get_checkpoint_path(self.BEST_CHECKPOINT_STEM)
 
+    @final
     def get_checkpoint_path(self, name: str) -> Path:
         """Return the path to ``{name}.pth`` in the checkpoints directory."""
         return self._checkpoints_dir / f"{name}.pth"
 
     # ── Config ────────────────────────────────────────────────────────────────
 
+    @final
     @classmethod
     def from_config(cls, path: Path | str, **overrides: Any) -> Self:
         """
@@ -1577,13 +1704,14 @@ class BaseTrainer(abc.ABC):
         """
         path = Path(path)
         if path.is_dir():
-            path = path / cls._CONFIG_FILENAME
+            path = path / cls.CONFIG_FILENAME
         with path.open(encoding="utf-8") as f:
             config = json.load(f)
         params = cls._init_params()
         config = {key: value for key, value in config.items() if key in params}
         return cls(**{**config, **overrides})
 
+    @final
     def update_config(self, entries: dict[str, Any]) -> None:
         """
         Add or overwrite entries in the trainer configuration.
@@ -1593,16 +1721,19 @@ class BaseTrainer(abc.ABC):
         """
         self._config.update(entries)
 
+    @final
     def save_config(self) -> None:
         """Serialize the trainer configuration to ``config.json`` in ``run_dir``."""
         write_json(self.get_config_path(), self._config, label="config", print_fn=self._warn)
 
+    @final
     def get_config_path(self) -> Path:
         """Return the path to the config JSON file in ``run_dir``."""
-        return self.run_dir / self._CONFIG_FILENAME
+        return self.run_dir / self.CONFIG_FILENAME
 
     # ── Metrics ───────────────────────────────────────────────────────────────
 
+    @final
     def get_epoch_metrics(
         self,
         *,
@@ -1621,6 +1752,7 @@ class BaseTrainer(abc.ABC):
         """
         return self._metrics.epoch_table(metric_names=metric_names, phase_names=phase_names)
 
+    @final
     def get_step_metrics(
         self,
         *,
@@ -1639,12 +1771,14 @@ class BaseTrainer(abc.ABC):
         """
         return self._metrics.step_table(metric_names=metric_names, phase_names=phase_names)
 
+    @final
     def clear_metrics(self) -> None:
         """Clear all recorded epoch and step metrics."""
         self._metrics.clear()
         # The bindings only describe what those tables hold, so they go with them.
         self._phase_bindings.clear()
 
+    @final
     def save_epoch_metric_plots(
         self,
         *,
@@ -1659,10 +1793,11 @@ class BaseTrainer(abc.ABC):
             phase_names: Phase names to include. ``None`` includes all.
         """
         self._metrics.save_epoch_plots(
-            self.get_metric_plot_path, metric_names=metric_names, phase_names=phase_names,
+            self._get_metric_plot_path, metric_names=metric_names, phase_names=phase_names,
         )
         self.print("📈 Epoch-level metric curves saved.")
 
+    @final
     def save_step_metric_plots(
         self,
         *,
@@ -1678,11 +1813,12 @@ class BaseTrainer(abc.ABC):
         """
         # The plot's own name carries the same "step" the file's does.
         self._metrics.save_step_plots(
-            partial(self.get_metric_plot_path, prefix="step"),
+            partial(self._get_metric_plot_path, prefix="step"),
             metric_names=metric_names, phase_names=phase_names,
         )
         self.print("📈 Step-level metric curves saved.")
 
+    @final
     def export_epoch_metrics(
         self,
         *,
@@ -1700,12 +1836,13 @@ class BaseTrainer(abc.ABC):
             Path to the written JSON file.
         """
         path = self._metrics.export_epoch(
-            self.get_epoch_metrics_path(),
+            self._get_epoch_metrics_path(),
             metric_names=metric_names, phase_names=phase_names, print_fn=self._warn,
         )
         self.print(f"📄 Epoch-level metrics exported: {path.name}")
         return path
 
+    @final
     def export_step_metrics(
         self,
         *,
@@ -1723,25 +1860,25 @@ class BaseTrainer(abc.ABC):
             Path to the written JSON file.
         """
         path = self._metrics.export_step(
-            self.get_step_metrics_path(),
+            self._get_step_metrics_path(),
             metric_names=metric_names, phase_names=phase_names, print_fn=self._warn,
         )
         self.print(f"📄 Step-level metrics exported: {path.name}")
         return path
 
-    def get_epoch_metrics_path(self) -> Path:
+    def _get_epoch_metrics_path(self) -> Path:
         """Return the path to the epoch metrics JSON file."""
-        return self.get_metrics_path(self._METRICS_EPOCH)
+        return self._get_metrics_path(self.EPOCH_METRICS_STEM)
 
-    def get_step_metrics_path(self) -> Path:
+    def _get_step_metrics_path(self) -> Path:
         """Return the path to the step metrics JSON file."""
-        return self.get_metrics_path(self._METRICS_STEP)
+        return self._get_metrics_path(self.STEP_METRICS_STEM)
 
-    def get_metrics_path(self, name: str) -> Path:
+    def _get_metrics_path(self, name: str) -> Path:
         """Return the path to ``{name}.json`` in the metrics directory."""
         return self._metrics_dir / f"{name}.json"
 
-    def get_metric_plot_path(
+    def _get_metric_plot_path(
         self,
         metric_name: str,
         phase_name: str | None = None,
@@ -1753,6 +1890,7 @@ class BaseTrainer(abc.ABC):
 
     # ── Logging & Display ─────────────────────────────────────────────────────
 
+    @final
     def get_env_summary(self) -> dict[str, Any]:
         """Return the system and runtime environment summary as a dict.
 
@@ -1764,6 +1902,7 @@ class BaseTrainer(abc.ABC):
             gpu_index=self._cuda_index if torch.cuda.is_available() else None,
         ) | self._env_extras
 
+    @final
     def update_env_summary(self, entries: dict[str, Any]) -> None:
         """
         Add or overwrite entries in the environment summary.
@@ -1786,23 +1925,24 @@ class BaseTrainer(abc.ABC):
         """
         self._env_extras.update(entries)
 
-    def print_env_summary(self) -> None:
+    def _print_env_summary(self) -> None:
         """Print a system and runtime environment summary for experiment reproducibility."""
         self._report.env(self.get_env_summary())
 
-    def print_config(self) -> None:
+    def _print_config(self) -> None:
         """Print the current trainer configuration."""
         self._report.config(self._config)
 
+    @final
     def get_model_summary(self) -> dict[str, str]:
         """Return the name and parameter counts of all registered models as a dict."""
         return self._models.summary()
 
-    def print_model_summary(self) -> None:
+    def _print_model_summary(self) -> None:
         """Print the name and parameter counts of all registered models."""
         self._report.model(self.get_model_summary())
 
-    def print_optimization_summary(self) -> None:
+    def _print_optimization_summary(self) -> None:
         """Print the optimizer, scheduler, and gradient-accumulation settings."""
         self._report.optimization(
             self._optimizer,
@@ -1810,6 +1950,7 @@ class BaseTrainer(abc.ABC):
             accumulation_steps=self.accumulation_steps,
         )
 
+    @final
     @staticmethod
     def get_schedule_summary(*phases: Phase) -> dict[str, str]:
         """
@@ -1825,11 +1966,11 @@ class BaseTrainer(abc.ABC):
         """
         return schedule_summary(*phases)
 
-    def print_schedule_summary(self, *phases: Phase) -> None:
+    def _print_schedule_summary(self, *phases: Phase) -> None:
         """Print the shape of one epoch — the phases, in the order they run."""
         self._report.schedule(self.get_schedule_summary(*phases))
 
-    def print_status(self) -> None:
+    def _print_status(self) -> None:
         """Print the current training state (epoch, best monitored value, and recent metrics)."""
         self._report.status(
             completed_epochs=self._current_epoch,
@@ -1840,6 +1981,7 @@ class BaseTrainer(abc.ABC):
             latest=self._metrics.latest(),
         )
 
+    @final
     def print_metrics(self, metrics: dict[str, float], phase_name: str) -> None:
         """
         Print a flat metrics table for a given phase.
@@ -1850,6 +1992,7 @@ class BaseTrainer(abc.ABC):
         """
         self._report.metrics(metrics, phase_name)
 
+    @final
     def print_dict_tree(
         self,
         tree: dict[str, Any],
@@ -1867,26 +2010,31 @@ class BaseTrainer(abc.ABC):
         """
         self._report.tree(tree, header=header, max_depth=max_depth)
 
+    @final
     def print(self, msg: str | None = None, *, level: LogLevel = "info", indent: int = 0) -> None:
         """Forward a message to the logger."""
         self.logger.log(msg, level=level, indent=indent)
 
     # ── Cache ─────────────────────────────────────────────────────────────────
 
+    @final
     def set_cache(self, key: str, value: Any) -> None:
         """Store *value* under *key* for cross-method communication within a step."""
         self._cache[key] = value
 
+    @final
     def get_cache(self, key: str, default: Any = None) -> Any:
         """Return the cached value for *key*, or *default* if absent."""
         return self._cache.get(key, default)
 
+    @final
     def clear_cache(self) -> None:
         """Remove all entries from the step cache."""
         self._cache.clear()
 
     # ── Snapshot ──────────────────────────────────────────────────────────────
 
+    @final
     def snapshot_run(self, *, exclude: list[str] | None = None) -> None:
         """
         Mirror ``run_dir`` into ``run_snapshot_dir``.
@@ -1927,6 +2075,7 @@ class BaseTrainer(abc.ABC):
 
     # ── GPU Utilities ─────────────────────────────────────────────────────────
 
+    @final
     def print_gpu_temperature(self) -> None:
         """Print the current GPU temperature via ``nvidia-smi``; warn above
         :attr:`_GPU_TEMP_WARN_C`.
@@ -1957,11 +2106,6 @@ class BaseTrainer(abc.ABC):
         if temp > self._GPU_TEMP_WARN_C:
             self.print("GPU temperature is high! Consider cooling down.", level="warning")
 
-    @staticmethod
-    def empty_cuda_cache() -> None:
-        """Free Python-held tensor references and clear the CUDA memory cache."""
-        empty_cuda_cache()
-
     # ── Internal: Training Loop ───────────────────────────────────────────────
 
     def _execute_phase(self, phase: Phase, epoch: int | None = None) -> dict[str, float]:
@@ -1977,7 +2121,7 @@ class BaseTrainer(abc.ABC):
         # NOTE: no per-phase ``empty_cache()`` here — releasing cached blocks
         # back to the driver every phase forces the allocator to re-acquire
         # them next phase, which slows training. A single cleanup runs at the
-        # end of ``train()``; call ``empty_cuda_cache()`` manually if needed.
+        # end of ``train()``; call ``torch.cuda.empty_cache()`` yourself if needed.
         return metrics
 
     def _iterate_phase(self, phase: Phase) -> dict[str, float]:
@@ -2642,7 +2786,7 @@ class BaseTrainer(abc.ABC):
         latest = self.get_latest_checkpoint_path()
         if error is not None and latest.exists():
             files.append(f"Latest checkpoint: {latest.resolve()} (run again to resume from it)")
-        log = self.run_dir / self._LOG_FILENAME
+        log = self.run_dir / self.LOG_FILENAME
         if error is not None and log.exists():
             files.append(f"Log: {log.resolve()}")
         if self._dashboard is not None:
@@ -2670,7 +2814,7 @@ class BaseTrainer(abc.ABC):
     def _create_default_logger(self) -> UnifiedLogger:
         return UnifiedLogger(
             f"trainer_{id(self)}",
-            log_path=self.run_dir / self._LOG_FILENAME,
+            log_path=self.run_dir / self.LOG_FILENAME,
             verbose=True,
             debug=self.debug,
             # Append across a resume so the log is continuous; start a fresh log
@@ -2858,7 +3002,7 @@ class BaseTrainer(abc.ABC):
         TF32 lives entirely in torch's global backend flags, so this resolves the
         setting into them and keeps nothing of its own. ``None`` auto-enables both
         only when no ``seed`` is set, trading exact reproducibility for speed. Must
-        run *after* :meth:`reset_seed`, whose deterministic / ``benchmark=False``
+        run *after* :meth:`_reset_seed`, whose deterministic / ``benchmark=False``
         flags this may relax.
         """
         tf32 = self.tf32
@@ -2886,7 +3030,7 @@ class BaseTrainer(abc.ABC):
         torch.set_float32_matmul_precision("high" if enabled else "highest")
         # The cuDNN autotuner is nondeterministic and assumes fixed input sizes,
         # so enable it only when not seeding (it also conflicts with the
-        # deterministic flags reset_seed applies for a fixed seed).
+        # deterministic flags _reset_seed applies for a fixed seed).
         if enabled and self.seed is None:
             torch.backends.cudnn.benchmark = True
 

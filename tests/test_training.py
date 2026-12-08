@@ -104,7 +104,7 @@ def test_the_dataloader_shorthand_builds_the_canonical_test_phase(run_dir):
     assert metrics["report_only"] == 1.0, "the shorthand reaches for compute_test_metrics"
     # Recorded under the test phase and nowhere else — the training phase kept the
     # trainer's own ``compute_metrics``.
-    assert set(trainer.get_epoch_metrics()["report_only"]) == {trainer._TEST_PHASE}
+    assert set(trainer.get_epoch_metrics()["report_only"]) == {"test"}
 
 
 def test_test_takes_a_phase_so_two_test_sets_keep_their_own_names(run_dir):

@@ -173,13 +173,13 @@ def declare_host() -> None:
     """
     base.env_summary = lambda *_args, **_kwargs: dict(scene.ENV)
 
-    print_config = BaseTrainer.print_config
+    print_config = BaseTrainer._print_config
 
     def print_declared_config(self: BaseTrainer) -> None:
         self._config["device"] = scene.DEVICE   # or the banner would contradict itself
         print_config(self)
 
-    BaseTrainer.print_config = print_declared_config
+    BaseTrainer._print_config = print_declared_config
 
 
 def discard(directory: Path) -> None:
