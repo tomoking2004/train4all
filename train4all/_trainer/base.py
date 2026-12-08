@@ -2,16 +2,17 @@
 
 ``BaseTrainer`` is what is left once each other concern has been handed to the
 collaborator that owns it: the on-disk format to :class:`~train4all.Checkpoint`, what a
-run measured to :class:`~train4all.MetricStore`, the modules to ``ModelLedger``, the
-console to ``Report``, the shape of an epoch to :class:`~train4all.Phase`, and the host
-to the probes in ``_utils``. What remains here is the sequence — when a phase runs,
-when gradients are applied, when a checkpoint is written — and the ``on_*`` hooks a
-subclass reaches into that sequence through.
+run measured to :class:`~train4all.MetricStore`, the modules to ``ModelLedger``, how a
+loss becomes an update to ``Optimization``, the console to ``Report``, the shape of an
+epoch to :class:`~train4all.Phase`, and the host to the probes in ``_utils``. What
+remains here is the sequence — when a phase runs, when gradients are applied, when a
+checkpoint is written — and the ``on_*`` hooks a subclass reaches into that sequence
+through.
 
 Handing a concern out did not widen the API. ``Checkpoint``, ``MetricStore`` and
 ``Phase`` are exported because each is worth holding on its own — the first two read a
-finished run with no trainer in sight. ``ModelLedger`` and ``Report`` are reached only
-through the trainer's own methods, and stay unexported.
+finished run with no trainer in sight. ``ModelLedger``, ``Optimization`` and ``Report`` are
+reached only through the trainer's own methods, and stay unexported.
 """
 
 import abc
@@ -45,6 +46,12 @@ from train4all._trainer.checkpoint import Checkpoint
 from train4all._trainer.metrics import MetricStore
 from train4all._trainer.models import ModelLedger, ModuleSpec
 from train4all._trainer.notice import Notice
+from train4all._trainer.optimization import (
+    Optimization,
+    Scheduler,
+    validate_accumulation_steps,
+    validate_amp,
+)
 from train4all._trainer.phase import Phase, schedule_summary
 from train4all._trainer.report import Report
 from train4all._utils import (
@@ -68,8 +75,6 @@ from train4all._utils import (
 )
 
 __all__ = ["BaseTrainer"]
-
-type _Scheduler = LRScheduler | ReduceLROnPlateau
 
 
 def _require_setup[F: Callable[..., Any]](func: F) -> F:
@@ -262,15 +267,14 @@ class BaseTrainer(abc.ABC):
         # Checked before anything below opens a file or touches global state.
         if not isinstance(dashboard, (bool, DashboardConfig)):
             raise TypeError(f"dashboard must be a bool or a DashboardConfig; got {dashboard!r}")
-        amp = self._validate_amp(amp)
+        amp = validate_amp(amp)
+        accumulation_steps = validate_accumulation_steps(accumulation_steps)
 
         # ── Training / optimization ───────────────────────────────────────────
         self.num_epochs = num_epochs
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.max_grad_norm = max_grad_norm
-        self._accumulation_steps = self._validate_accumulation_steps(accumulation_steps)
-        self._amp = amp
         self._tf32 = tf32
 
         # ── Early stopping / monitoring ───────────────────────────────────────
@@ -318,13 +322,11 @@ class BaseTrainer(abc.ABC):
         # ``self.logger`` when called, so a logger replaced later still takes effect.
         self._report = Report(self.print, key_width=self._KEY_WIDTH)
 
-        # ── Internal: models / optimization objects ───────────────────────────
+        # ── Internal: models ──────────────────────────────────────────────────
         self._models = ModelLedger()
         # The attributes ``set_model(set_attr=True)`` created on the trainer, and the
         # model each was given (see ``_clear_models``).
         self._model_attrs: dict[str, nn.Module] = {}
-        self._optimizer: Optimizer | None = None
-        self._scheduler: _Scheduler | None = None
 
         # ── Internal: training state ──────────────────────────────────────────
         self._current_epoch: int = 0
@@ -333,11 +335,6 @@ class BaseTrainer(abc.ABC):
         self._best_value: float = self._worst_value()
         self._best_epoch: int | None = None
         self._epochs_no_improve: int = 0
-
-        # ── Internal: gradient-accumulation weighting (see _optimizer_step) ───
-        # Running weight sum of the in-progress accumulation cycle; unused when
-        # accumulation_steps == 1.
-        self._cycle_weight: float = 0.0
 
         # ── Internal: metrics ─────────────────────────────────────────────────
         self._metrics = MetricStore()
@@ -361,11 +358,21 @@ class BaseTrainer(abc.ABC):
         # never pays an init/shutdown per iteration (see ``_utils.system``).
         self._gpu = GpuProbe(self._cuda_index, ttl_s=self._GPU_MEM_TTL_S)
 
-        # ── Internal: AMP / TF32 (depends on the attributes set above) ────────
-        # AMP resolves to state the step loop reads on every batch; TF32 resolves
-        # to global torch flags, so it keeps nothing. _init_tf32 runs after
-        # _reset_seed, whose cuDNN determinism flags it may relax.
-        self._amp_enabled, self._amp_dtype, self._scaler = self._init_amp()
+        # ── Internal: optimization / TF32 (depends on the attributes set above) ─
+        # The optimizer, the scheduler, AMP, and gradient accumulation are the
+        # ``Optimization``'s; TF32 resolves to global torch flags, so it keeps
+        # nothing. _init_tf32 runs after _reset_seed, whose cuDNN determinism flags
+        # it may relax.
+        self._optimization = Optimization(
+            self.device, amp=amp, accumulation_steps=accumulation_steps,
+        )
+        if amp and self.device.type != "cuda":
+            # An explicit request on any other device is warned about and ignored.
+            self.print(
+                f"amp={amp!r} was requested but device is '{self.device.type}'; "
+                "training in full precision (AMP only applies to CUDA).",
+                level="warning",
+            )
         self._reset_seed()  # applies self.seed to the RNGs when set
         self._init_tf32()
 
@@ -967,12 +974,12 @@ class BaseTrainer(abc.ABC):
     @property
     def optimizer(self) -> Optimizer | None:
         """The optimizer :meth:`set_optimizer` registered, or ``None`` before ``setup()``."""
-        return self._optimizer
+        return self._optimization.optimizer
 
     @property
     def scheduler(self) -> LRScheduler | ReduceLROnPlateau | None:
         """The scheduler :meth:`set_scheduler` registered, or ``None`` when there is none."""
-        return self._scheduler
+        return self._optimization.scheduler
 
     # Constructor arguments the trainer resolved once, at construction: what was
     # derived from them (the AMP state, the global TF32 flags, the files already
@@ -982,12 +989,12 @@ class BaseTrainer(abc.ABC):
     @property
     def accumulation_steps(self) -> int:
         """The number of steps gradients are accumulated over. Read-only."""
-        return self._accumulation_steps
+        return self._optimization.accumulation_steps
 
     @property
     def amp(self) -> bool | Literal["bf16", "fp16"] | None:
         """The ``amp`` argument as given to the constructor. Read-only."""
-        return self._amp
+        return self._optimization.amp
 
     @property
     def tf32(self) -> bool | None:
@@ -1069,8 +1076,7 @@ class BaseTrainer(abc.ABC):
         incomplete so the next call to ``ensure_setup()`` rebuilds them.
         """
         self._clear_models()
-        self._clear_optimizer()
-        self._clear_scheduler()
+        self._optimization.clear()
         self._setup_done = False
 
     @final
@@ -1089,9 +1095,9 @@ class BaseTrainer(abc.ABC):
         self.clear_metrics()
         self.clear_cache()
         # The RNGs and the scaler's fp16 loss scale would otherwise carry over;
-        # the transient _cycle_weight / _last_dash_write / _dash_skipped reset on use.
+        # the transient cycle weight / _last_dash_write / _dash_skipped reset on use.
         self._reset_seed()
-        self._reset_scaler()
+        self._optimization.reset_scaler()
 
     def _reset_seed(self) -> None:
         """Apply the configured ``seed`` to the Python, NumPy, and Torch RNGs.
@@ -1114,15 +1120,6 @@ class BaseTrainer(abc.ABC):
             torch.backends.cudnn.benchmark = False
         elif self.device.type == "mps":
             torch.mps.manual_seed(seed)
-
-    def _reset_scaler(self) -> None:
-        """Re-initialize the AMP ``GradScaler``, preserving whether it is enabled.
-
-        Its fp16 loss scale adapts during training; rebuilding discards that
-        adaptation so a fresh run starts from the construction-time scale. (bf16
-        and full precision keep a disabled, passthrough scaler.)
-        """
-        self._scaler = torch.amp.GradScaler(enabled=self._scaler.is_enabled())
 
     @final
     def clear_artifacts(self) -> None:
@@ -1333,7 +1330,7 @@ class BaseTrainer(abc.ABC):
                     "apply only when building one from its class, e.g. "
                     "set_optimizer(torch.optim.AdamW, targets='head')."
                 )
-            self._optimizer = optimizer
+            self._optimization.optimizer = optimizer
             return
 
         params: list[nn.Parameter] | list[dict[str, Any]]
@@ -1352,16 +1349,12 @@ class BaseTrainer(abc.ABC):
             params = self.get_trainable_params(targets, exclude_targets=exclude_targets)
             if self.learning_rate is not None:
                 defaults["lr"] = self.learning_rate
-        self._optimizer = optimizer(params, **(defaults | kwargs))
-
-    def _clear_optimizer(self) -> None:
-        """Remove the current optimizer."""
-        self._optimizer = None
+        self._optimization.optimizer = optimizer(params, **(defaults | kwargs))
 
     @final
     def set_scheduler(
         self,
-        scheduler: _Scheduler | Callable[..., _Scheduler],
+        scheduler: Scheduler | Callable[..., Scheduler],
         **kwargs: Any,
     ) -> None:
         """
@@ -1385,31 +1378,7 @@ class BaseTrainer(abc.ABC):
 
             self.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, T_max=self.num_epochs)
         """
-        # The two classes are named again rather than asked through ``_Scheduler``,
-        # because naming them is what lets the type checker verify the pair: a third
-        # kind added to the alias survives this test, and the call below then fails to
-        # type-check as "not callable". Through the alias it would narrow nothing, and
-        # the drift would reach a user as an instance mistaken for a class to build.
-        if isinstance(scheduler, (LRScheduler, ReduceLROnPlateau)):
-            if kwargs:
-                raise TypeError(
-                    "A ready-made scheduler already carries its arguments; further "
-                    "arguments apply only when building one from its class, e.g. "
-                    "set_scheduler(CosineAnnealingLR, T_max=self.num_epochs)."
-                )
-            self._scheduler = scheduler
-            return
-
-        if self._optimizer is None:
-            raise RuntimeError(
-                "A scheduler built from its class needs the optimizer it drives; "
-                "call set_optimizer() first."
-            )
-        self._scheduler = scheduler(self._optimizer, **kwargs)
-
-    def _clear_scheduler(self) -> None:
-        """Remove the current scheduler."""
-        self._scheduler = None
+        self._optimization.set_scheduler(scheduler, **kwargs)
 
     @final
     def get_trainable_params(
@@ -1983,8 +1952,8 @@ class BaseTrainer(abc.ABC):
     def _print_optimization_summary(self) -> None:
         """Print the optimizer, scheduler, and gradient-accumulation settings."""
         self._report.optimization(
-            self._optimizer,
-            self._scheduler,
+            self._optimization.optimizer,
+            self._optimization.scheduler,
             accumulation_steps=self.accumulation_steps,
         )
 
@@ -2167,9 +2136,8 @@ class BaseTrainer(abc.ABC):
         # unstepped accumulation from the previous one (possible for
         # IterableDataset loaders whose length is unknown) is discarded —
         # including the per-cycle weight that would normalize those gradients.
-        if phase.training and self._optimizer is not None:
-            self._optimizer.zero_grad(set_to_none=True)
-            self._cycle_weight = 0.0
+        if phase.training:
+            self._optimization.discard_gradients()
         pbar: tqdm | None = (
             tqdm(phase.loader, desc=f"{phase.name.capitalize()} Epoch", leave=self._KEEP_PROGRESS_BAR)
             if self.progress_bar else None
@@ -2202,7 +2170,7 @@ class BaseTrainer(abc.ABC):
             self.on_step_start(phase, step, batch)
             # A training step fires the optimizer update only on the step that closes
             # an accumulation cycle (every step when accumulation_steps == 1).
-            apply_update = phase.training and self._is_accumulation_boundary(step or 0, num_steps)
+            apply_update = phase.training and self._optimization.closes_cycle(step or 0, num_steps)
             # The per-batch weight drives gradient-accumulation normalization. The
             # epoch loop already computes it (for metric averaging) and passes it in;
             # the standalone ``execute_step`` path computes it here on demand.
@@ -2231,7 +2199,7 @@ class BaseTrainer(abc.ABC):
         # ``weight`` has no default but may be ``None``: evaluation ignores it,
         # while training always supplies it (computed in ``_execute_step``).
         with torch.set_grad_enabled(phase.training):
-            with self._autocast():
+            with self._optimization.autocast():
                 loss = self.compute_loss(batch)
             # Validate *before* the optimizer touches the parameters. A non-finite
             # loss makes every gradient non-finite, and a single step on those
@@ -2245,7 +2213,19 @@ class BaseTrainer(abc.ABC):
             # requires — while still under the grad-enabled context above.
             if phase.training:
                 assert weight is not None  # guaranteed by _execute_step when training
-                self._optimizer_step(loss, weight, apply_update=apply_update)
+                self._optimization.backward(loss, weight)
+                # Fires on every backward, including mid-cycle accumulation steps.
+                # Under fp16 AMP the gradients are still scaled here; see
+                # ``on_before_optimizer_step`` for the unscaled, post-clip view.
+                self.on_after_backward()
+                # Normalize / clip / step only when the accumulation cycle is
+                # complete. The norm is read after the hook above, so a norm that
+                # hook sets is the one this update is clipped to.
+                if apply_update:
+                    self._optimization.update(
+                        max_grad_norm=self.max_grad_norm,
+                        before_step=self.on_before_optimizer_step,
+                    )
         # The phase brings its own metric function, falling back to the trainer's
         # shared one — so no phase is privileged by name.
         metric_fn = phase.metric_fn or self.compute_metrics
@@ -2253,7 +2233,7 @@ class BaseTrainer(abc.ABC):
         # building and immediately discarding a graph on every step, which
         # otherwise leaks both memory and time during training phases (where
         # grad would still be enabled by the context above).
-        with torch.no_grad(), self._autocast():
+        with torch.no_grad(), self._optimization.autocast():
             # Plain floats from here on, so what a step returns, prints, and averages
             # is the same kind of number the tables record (see ``_plain_floats``).
             metrics = self._plain_floats(metric_fn(batch))
@@ -2265,108 +2245,19 @@ class BaseTrainer(abc.ABC):
         metrics.pop("loss", None)
         return {"loss": loss_value, **metrics}
 
-    def _autocast(self) -> torch.autocast:
-        """Autocast context for the configured AMP device/dtype.
-
-        A single source of truth for the two call sites in :meth:`_compute_step`; a
-        transparent no-op when AMP is disabled (``enabled=False``).
-        """
-        return torch.autocast(
-            self.device.type, dtype=self._amp_dtype, enabled=self._amp_enabled,
-        )
-
-    # ── Internal: Optimizer / Scheduler ───────────────────────────────────────
-
-    def _is_accumulation_boundary(self, step: int, num_steps: int) -> bool:
-        """Whether the 1-based ``step`` ends a gradient-accumulation cycle and
-        should trigger an optimizer update.
-
-        Every ``accumulation_steps``-th step is a boundary, as is the final step
-        of a known-length epoch (``num_steps``) — so a short tail cycle is flushed
-        rather than dropped. Length-unknown loaders (``num_steps == 0``) cannot
-        detect their last step, so their tail is discarded by the next epoch's
-        opening ``zero_grad``.
-        """
-        return step % self.accumulation_steps == 0 or (num_steps > 0 and step == num_steps)
-
-    def _optimizer_step(
-        self, loss: torch.Tensor, weight: float, *, apply_update: bool = True,
-    ) -> None:
-        if self._optimizer is None:
-            raise RuntimeError("An optimizer is required for training.")
-
-        # Fast path: with no accumulation, one backward is one full update and
-        # the loss is already the per-batch mean, so no weighting is needed.
-        # A disabled scaler (bf16 / no AMP) is a transparent passthrough.
-        if self.accumulation_steps == 1:
-            self._scaler.scale(loss).backward()
-            self.on_after_backward()
-            self._apply_optimizer_step(grad_scale=None)
-            return
-
-        # Gradient accumulation. Weight each micro-batch's loss by its sample/
-        # token count so the accumulated gradient is the true weighted mean over
-        # the whole effective batch — Σ wᵢ∇Lᵢ / Σ wᵢ. A plain loss/N is only
-        # correct when every micro-batch carries the same number of items; with
-        # variable-length sequences it over-weights the shorter batches.
-        self._cycle_weight += weight
-        self._scaler.scale(loss * weight).backward()
-        # Fires on every backward, including mid-cycle accumulation steps. Under
-        # fp16 AMP the gradients are still scaled here; see
-        # ``on_before_optimizer_step`` for the unscaled, post-clip view.
-        self.on_after_backward()
-        # Normalize / clip / step only when the accumulation cycle is complete.
-        if not apply_update:
-            return
-        # Divide the accumulated gradient by the cycle's total weight to recover
-        # the weighted mean. A short tail cycle (final, partial accumulation
-        # window) divides by its own weight, not a full N, so it is unbiased too.
-        grad_scale = 1.0 / self._cycle_weight if self._cycle_weight > 0 else 1.0
-        self._cycle_weight = 0.0
-        self._apply_optimizer_step(grad_scale=grad_scale)
-
-    def _apply_optimizer_step(self, *, grad_scale: float | None) -> None:
-        """Renormalize (optionally), clip, and run one optimizer step.
-
-        ``grad_scale`` multiplies every gradient before clipping/stepping — the
-        ``1/Σw`` accumulation normalizer — or ``None`` to skip it. Multiplying by
-        a constant commutes with the AMP loss-scale, so the normalization is
-        applied to the still-scaled gradients and ``unscale_`` is only needed
-        when clipping (which must see real-unit gradients).
-        """
-        assert self._optimizer is not None  # guarded by the caller
-        if grad_scale is not None and grad_scale != 1.0:
-            for group in self._optimizer.param_groups:
-                for p in group["params"]:
-                    if p.grad is not None:
-                        p.grad.mul_(grad_scale)
-        if self.max_grad_norm is not None:
-            # Gradients must be unscaled into real units before clipping;
-            # unscale_ is a no-op on a disabled scaler.
-            self._scaler.unscale_(self._optimizer)
-            # Clip exactly the parameters the optimizer owns — the same set
-            # unscale_ just rescaled and step() will update.
-            params = [p for group in self._optimizer.param_groups for p in group["params"]]
-            torch.nn.utils.clip_grad_norm_(params, self.max_grad_norm)
-        self.on_before_optimizer_step()
-        self._scaler.step(self._optimizer)
-        self._scaler.update()
-        self._optimizer.zero_grad(set_to_none=True)
+    # ── Internal: Scheduler ───────────────────────────────────────────────────
 
     def _step_scheduler(self, monitor_value: float | None = None) -> None:
-        if self._scheduler is None:
-            return
-        if isinstance(self._scheduler, ReduceLROnPlateau):
-            if monitor_value is None:
-                raise ValueError(
-                    f"ReduceLROnPlateau requires the '{self.monitor}' metric from the "
-                    f"'{self.monitor_phase}' phase, but it was None this epoch. Give the "
-                    f"run a '{self.monitor_phase}' phase that reports '{self.monitor}' and "
-                    "runs every epoch (every=1), or use a different scheduler."
-                )
-            self._scheduler.step(monitor_value)
-        else:
-            self._scheduler.step()
+        # Checked here rather than left to the ``Optimization``: only the trainer
+        # can say which metric of which phase was missing.
+        if isinstance(self._optimization.scheduler, ReduceLROnPlateau) and monitor_value is None:
+            raise ValueError(
+                f"ReduceLROnPlateau requires the '{self.monitor}' metric from the "
+                f"'{self.monitor_phase}' phase, but it was None this epoch. Give the "
+                f"run a '{self.monitor_phase}' phase that reports '{self.monitor}' and "
+                "runs every epoch (every=1), or use a different scheduler."
+            )
+        self._optimization.step_scheduler(monitor_value)
 
     # ── Internal: Early Stopping / Mode ───────────────────────────────────────
 
@@ -2383,34 +2274,11 @@ class BaseTrainer(abc.ABC):
         return self.num_epochs
 
     @staticmethod
-    def _validate_amp(amp: bool | str | None) -> bool | Literal["bf16", "fp16"] | None:
-        # Typed as ``str``: the value also arrives unchecked, from a saved config.
-        # Any case is taken and the lowercase form kept, so what the trainer stores,
-        # reports, and saves is always one of the two spellings the type names.
-        if not isinstance(amp, str):
-            return amp
-        if amp.lower() not in ("bf16", "fp16"):
-            raise ValueError(f"amp must be a bool, 'bf16', 'fp16', or None; got {amp!r}")
-        return cast(Literal["bf16", "fp16"], amp.lower())
-
-    @staticmethod
     def _validate_monitor_mode(monitor_mode: str) -> Literal["min", "max"]:
         # Typed as ``str``: the value also arrives unchecked, from a saved config.
         if monitor_mode not in ("min", "max"):
             raise ValueError(f"monitor_mode must be 'min' or 'max'; got {monitor_mode!r}")
         return cast(Literal["min", "max"], monitor_mode)
-
-    @staticmethod
-    def _validate_accumulation_steps(accumulation_steps: int) -> int:
-        # Rejected rather than clamped to 1: silently rewriting the caller's value
-        # would still record the *given* one in ``config.json``, so the saved run
-        # would claim a setting it never trained with. ``Phase.every`` rejects the
-        # same way.
-        if accumulation_steps < 1:
-            raise ValueError(
-                f"accumulation_steps must be >= 1; got {accumulation_steps}"
-            )
-        return accumulation_steps
 
     def _worst_value(self) -> float:
         """The sentinel best-so-far value: any real metric beats it."""
@@ -2546,12 +2414,13 @@ class BaseTrainer(abc.ABC):
         if not full:
             return Checkpoint.build(models=models, extras=extras, full=False)
 
+        optimization = self._optimization
         checkpoint = Checkpoint.build(
             models=models,
             extras=extras,
-            optimizer_state=self._optimizer.state_dict() if self._optimizer else None,
-            scheduler_state=self._scheduler.state_dict() if self._scheduler else None,
-            scaler_state=self._scaler.state_dict(),
+            optimizer_state=optimization.optimizer.state_dict() if optimization.optimizer else None,
+            scheduler_state=optimization.scheduler.state_dict() if optimization.scheduler else None,
+            scaler_state=optimization.scaler.state_dict(),
             training_state={
                 "current_epoch":     self._current_epoch,
                 "best_value":        self._best_value,
@@ -2641,9 +2510,9 @@ class BaseTrainer(abc.ABC):
         if full:
             # Optimizer, scheduler, and scaler share one load-and-record path.
             for name, obj, state in (
-                ("optimizer", self._optimizer, ckpt.optimizer_state),
-                ("scheduler", self._scheduler, ckpt.scheduler_state),
-                ("scaler",    self._scaler,    ckpt.scaler_state),
+                ("optimizer", self._optimization.optimizer, ckpt.optimizer_state),
+                ("scheduler", self._optimization.scheduler, ckpt.scheduler_state),
+                ("scaler",    self._optimization.scaler,    ckpt.scaler_state),
             ):
                 status = self._load_state_dict(obj, name, state)
                 if status is not None:
@@ -2735,7 +2604,7 @@ class BaseTrainer(abc.ABC):
 
     def _load_state_dict(
         self,
-        obj: Optimizer | _Scheduler | torch.amp.GradScaler | None,
+        obj: Optimizer | Scheduler | torch.amp.GradScaler | None,
         name: str,
         state_dict: dict[str, Any] | None,
     ) -> str | None:
@@ -2969,14 +2838,6 @@ class BaseTrainer(abc.ABC):
             return
         self._last_dash_write = now
         self._dash_skipped = None
-        # Collect the per-group learning rates so a dict / multi-group LR is
-        # represented faithfully: a single value when they all agree, otherwise
-        # the full list (the dashboard renders it as a range).
-        lr: float | list[float] | None = None
-        if self._optimizer is not None and self._optimizer.param_groups:
-            lrs = [pg["lr"] for pg in self._optimizer.param_groups if pg.get("lr") is not None]
-            if lrs:
-                lr = lrs[0] if len(set(lrs)) == 1 else lrs
         self._dashboard.update(
             self._current_epoch,
             self._require_num_epochs(),
@@ -2989,7 +2850,9 @@ class BaseTrainer(abc.ABC):
             num_steps=num_steps,
             step_metrics=step_metrics,
             phase_name=phase.name if phase else "",
-            learning_rate=lr,
+            # A single value when the param groups agree, otherwise the full list
+            # (the dashboard renders it as a range).
+            learning_rate=self._optimization.learning_rate(),
             gpu_mem=self._dash_gpu_mem(),
         )
 
@@ -3066,39 +2929,6 @@ class BaseTrainer(abc.ABC):
         return float(val)
 
     # ── Internal: Precision & Config ──────────────────────────────────────────
-
-    def _init_amp(self) -> tuple[bool, torch.dtype, torch.amp.GradScaler]:
-        """Resolve automatic mixed precision from the ``amp`` setting.
-
-        Returns ``(enabled, dtype, scaler)`` — the resolved AMP flag, the
-        autocast dtype, and a :class:`~torch.amp.GradScaler` kept live only for
-        fp16, since bf16's fp32-range exponent cannot underflow gradients and so
-        needs no loss scaling. A disabled scaler is a transparent passthrough,
-        keeping the optimizer step uniform across precisions.
-        """
-        amp = self.amp
-        # Autocast dtype: an explicit "bf16"/"fp16" selects it; anything else
-        # (the ``None``/bool forms) defaults to bf16.
-        if isinstance(amp, str):
-            dtype = {"bf16": torch.bfloat16, "fp16": torch.float16}[amp]  # see ``_validate_amp``
-        else:
-            dtype = torch.bfloat16
-
-        # Enabled unless explicitly disabled (``amp=False``), and only on CUDA;
-        # an explicit request on any other device is warned about and ignored.
-        on_cuda = self.device.type == "cuda"
-        enabled = amp is not False and on_cuda
-        if amp and not on_cuda:
-            self.print(
-                f"amp={amp!r} was requested but device is '{self.device.type}'; "
-                "training in full precision (AMP only applies to CUDA).",
-                level="warning",
-            )
-
-        # A GradScaler matters only for fp16; bf16 and full precision use a
-        # disabled, passthrough scaler.
-        scaler = torch.amp.GradScaler(enabled=enabled and dtype is torch.float16)
-        return enabled, dtype, scaler
 
     def _init_tf32(self) -> None:
         """Configure TF32 and the cuDNN autotuner from the ``tf32`` setting.

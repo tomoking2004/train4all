@@ -44,10 +44,10 @@ class GradCapture(TinyTrainer):
 
     def on_before_optimizer_step(self) -> None:
         self.steps += 1
-        assert self._optimizer is not None, "the hook fired without an optimizer to step"
+        assert self.optimizer is not None, "the hook fired without an optimizer to step"
         self.captured = [
             p.grad.detach().clone()
-            for group in self._optimizer.param_groups
+            for group in self.optimizer.param_groups
             for p in group["params"]
         ]
 
@@ -122,3 +122,18 @@ def test_get_batch_weight_override_is_what_normalizes_the_gradient(tmp_path):
 
     for reference, accumulated in zip(full.captured, split.captured, strict=True):
         torch.testing.assert_close(accumulated, reference, rtol=1e-5, atol=1e-6)
+
+
+def test_a_norm_set_in_on_after_backward_clips_the_same_update(tmp_path):
+    # The clipping norm is read after ``on_after_backward``: a hook that settles the
+    # norm from the gradients it sees settles it for this update, not for the next.
+    class ClipLate(GradCapture):
+        def on_after_backward(self) -> None:
+            self.max_grad_norm = 1e-3
+
+    trainer = ClipLate(num_epochs=1, learning_rate=0.1, run_dir=tmp_path / "a", progress_bar=False)
+    trainer.train(Phase("train", _loader(8), training=True))
+
+    assert trainer.steps == 1
+    norm = torch.cat([g.flatten() for g in trainer.captured]).norm().item()
+    assert 0 < norm <= 1e-3 * 1.001, "the only update of the run was not clipped to the norm the hook set"

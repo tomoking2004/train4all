@@ -210,7 +210,7 @@ def test_the_read_only_properties_return_what_the_trainer_holds(trainer):
     assert trainer.best_value is None
 
     trainer.ensure_setup()
-    assert trainer.optimizer is trainer._optimizer is not None
+    assert trainer.optimizer is trainer._optimization.optimizer is not None
 
     trainer.train(Phase("train", make_loader(8), training=True), Phase("val", make_loader(4, seed=1)))
 
@@ -224,7 +224,7 @@ def test_the_scheduler_property_returns_the_registered_one(trainer):
     trainer.ensure_setup()
     trainer.set_scheduler(torch.optim.lr_scheduler.StepLR, step_size=1)
 
-    assert trainer.scheduler is trainer._scheduler is not None
+    assert trainer.scheduler is trainer._optimization.scheduler is not None
 
 
 @pytest.mark.parametrize("name", [

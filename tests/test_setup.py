@@ -79,8 +79,8 @@ def test_a_per_group_learning_rate_becomes_one_param_group_per_model(run_dir):
     )
     trainer.ensure_setup()
 
-    assert trainer._optimizer is not None, "setup() bound no optimizer"
-    groups = trainer._optimizer.param_groups
+    assert trainer.optimizer is not None, "setup() bound no optimizer"
+    groups = trainer.optimizer.param_groups
     assert [g["lr"] for g in groups] == [1e-4, 1e-3]
     assert groups[0]["params"] == trainer.get_trainable_params("net")
 
@@ -90,7 +90,7 @@ def test_an_instance_is_stored_untouched(trainer):
     optimizer = torch.optim.SGD(trainer.get_trainable_params(), lr=0.3)
     trainer.set_optimizer(optimizer)
 
-    assert trainer._optimizer is optimizer
+    assert trainer.optimizer is optimizer
 
 
 def test_an_instance_refuses_the_arguments_that_only_build_one(trainer):
@@ -121,8 +121,8 @@ def test_the_class_form_gets_the_registered_optimizer(trainer):
     trainer.ensure_setup()
     trainer.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, T_max=2)
 
-    assert trainer._scheduler.optimizer is trainer._optimizer
-    assert trainer._scheduler.T_max == 2
+    assert trainer.scheduler.optimizer is trainer.optimizer
+    assert trainer.scheduler.T_max == 2
 
 
 def test_a_scheduler_class_before_the_optimizer_says_so(run_dir):
@@ -139,7 +139,7 @@ def test_a_scheduler_class_before_the_optimizer_says_so(run_dir):
 
 def test_a_scheduler_instance_refuses_further_arguments(trainer):
     trainer.ensure_setup()
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(trainer._optimizer, T_max=2)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(trainer.optimizer, T_max=2)
 
     with pytest.raises(TypeError, match="ready-made scheduler"):
         trainer.set_scheduler(scheduler, T_max=3)
