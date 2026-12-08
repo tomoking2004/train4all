@@ -553,10 +553,10 @@ class BaseTrainer(abc.ABC):
         custom clipping/regularization scheme beyond ``max_grad_norm``.
         """
 
-    def on_training_start(self) -> None:
+    def on_run_start(self) -> None:
         """Called once immediately before the main training loop begins."""
 
-    def on_training_end(self) -> None:
+    def on_run_end(self) -> None:
         """Called once immediately after the main training loop ends."""
 
     def on_exception(self, exc: BaseException) -> None:
@@ -598,7 +598,7 @@ class BaseTrainer(abc.ABC):
             checkpoint: The :class:`Checkpoint` that was just loaded.
         """
 
-    def on_train_epoch_start(self, epoch: int) -> None:
+    def on_epoch_start(self, epoch: int) -> None:
         """
         Called at the start of each training-loop epoch.
 
@@ -606,7 +606,7 @@ class BaseTrainer(abc.ABC):
             epoch: Current epoch number (1-based).
         """
 
-    def on_train_epoch_end(self, epoch: int) -> None:
+    def on_epoch_end(self, epoch: int) -> None:
         """
         Called at the end of each training-loop epoch, after artifacts are saved.
 
@@ -614,7 +614,7 @@ class BaseTrainer(abc.ABC):
             epoch: Current epoch number (1-based).
         """
 
-    def on_phase_start(self, epoch: int | None, phase: Phase) -> None:
+    def on_phase_start(self, phase: Phase, epoch: int | None) -> None:
         """
         Called at the start of every phase, training or evaluation.
 
@@ -623,12 +623,12 @@ class BaseTrainer(abc.ABC):
         so a hook can branch on what the pass actually is rather than on its name.
 
         Args:
-            epoch: Current epoch number, or ``None`` when called outside the training loop.
             phase: The phase about to run.
+            epoch: Current epoch number, or ``None`` when called outside the training loop.
         """
 
     def on_phase_end(
-        self, epoch: int | None, phase: Phase, metrics: dict[str, float],
+        self, phase: Phase, epoch: int | None, metrics: dict[str, float],
     ) -> None:
         """
         Called at the end of every phase, training or evaluation.
@@ -637,34 +637,34 @@ class BaseTrainer(abc.ABC):
         via :meth:`get_epoch_metrics` when this hook fires.
 
         Args:
-            epoch: Current epoch number, or ``None`` when called outside the training loop.
             phase: The phase that just ran.
+            epoch: Current epoch number, or ``None`` when called outside the training loop.
             metrics: Aggregated metrics computed during the phase.
         """
 
-    def on_step_start(self, step: int | None, batch: Any, phase: Phase) -> None:
+    def on_step_start(self, phase: Phase, step: int | None, batch: Any) -> None:
         """
         Called at the start of every step.
 
         Args:
+            phase: The phase this step belongs to.
             step: 1-based step index within the current phase, or ``None`` when called
                 outside the standard epoch loop.
             batch: The batch about to be processed.
-            phase: The phase this step belongs to.
         """
 
     def on_step_end(
-        self, step: int | None, batch: Any, metrics: dict[str, float], phase: Phase,
+        self, phase: Phase, step: int | None, batch: Any, metrics: dict[str, float],
     ) -> None:
         """
         Called at the end of every step.
 
         Args:
+            phase: The phase this step belongs to.
             step: 1-based step index within the current phase, or ``None`` when called
                 outside the standard epoch loop.
             batch: The batch that was just processed.
             metrics: Step metrics from the phase's metric function, plus ``"loss"``.
-            phase: The phase this step belongs to.
         """
 
     # ── Main Training Workflow ────────────────────────────────────────────────
@@ -705,9 +705,9 @@ class BaseTrainer(abc.ABC):
         """
         num_epochs = self._require_num_epochs()
         self._validate_phases(phases)
-        self.prepare_training()
+        self.prepare_run()
 
-        if self.is_training_complete():
+        if self.is_run_complete():
             self.print("\n⏹️  Training already completed.\n")
             return
 
@@ -723,7 +723,7 @@ class BaseTrainer(abc.ABC):
         if self._dashboard:
             self._dashboard.mark_started(start_time)
         with self._announcing_failure(start_time, num_epochs):
-            self.on_training_start()
+            self.on_run_start()
 
         # ``BaseException`` so a KeyboardInterrupt (Ctrl-C) also reaches
         # ``on_exception`` before propagating. No checkpoint is written here: a
@@ -732,7 +732,7 @@ class BaseTrainer(abc.ABC):
         try:
             for epoch, max_epoch in self.epoch_iterator():
                 self.print(f"\n── Epoch {epoch} / {max_epoch}\n")
-                self.on_train_epoch_start(epoch)
+                self.on_epoch_start(epoch)
 
                 # This epoch's results only. The monitor is read from here rather
                 # than from the recorded history, so a phase skipped by ``every``
@@ -745,7 +745,7 @@ class BaseTrainer(abc.ABC):
                     self.print_metrics(results[phase.name], phase.name)
 
                 monitor_value = results.get(self.monitor_phase, {}).get(self.monitor)
-                self.finalize_train_epoch(monitor_value)
+                self.finalize_epoch(monitor_value)
                 self.save_artifacts()
                 # Mirror the run once the epoch's artifacts are on disk, so the copy
                 # is always a complete epoch. A no-op unless ``run_snapshot_dir`` is
@@ -754,7 +754,7 @@ class BaseTrainer(abc.ABC):
                 # so the mirror's shape is the trainer's (``run_snapshot_exclude``).
                 self.snapshot_run()
                 self._dash_update()
-                self.on_train_epoch_end(epoch)
+                self.on_epoch_end(epoch)
 
                 if self.should_stop_early():
                     self.print(f"⏹️  Early stopping triggered at epoch {epoch}.\n")
@@ -772,7 +772,7 @@ class BaseTrainer(abc.ABC):
             raise
 
         with self._announcing_failure(start_time, num_epochs):
-            self.on_training_end()
+            self.on_run_end()
         duration = datetime.now() - start_time
         # The run is over, and it finished: what is left is housekeeping.
         # ``finally``: if closing the page or releasing the cache raises — a Ctrl-C
@@ -919,7 +919,7 @@ class BaseTrainer(abc.ABC):
 
         The question ``nn.Module.training`` answers, asked of the trainer: it is the
         *pass* that trains or evaluates, not the epoch, so this says nothing about
-        whether a training loop is in progress (see :meth:`is_training_complete`)::
+        whether a training loop is in progress (see :meth:`is_run_complete`)::
 
             def compute_loss(self, batch):
                 x, y = batch
@@ -931,7 +931,7 @@ class BaseTrainer(abc.ABC):
 
     # ── Setup & State ─────────────────────────────────────────────────────────
 
-    def prepare_training(self) -> None:
+    def prepare_run(self) -> None:
         """Prepare the trainer for a new run.
 
         When not resuming, first resets the in-memory state (see
@@ -981,14 +981,14 @@ class BaseTrainer(abc.ABC):
         """Reset the trainer to its freshly constructed state.
 
         Composes the individual resets — setup (:meth:`clear_setup`), training
-        progress (:meth:`reset_training_state`), metrics (:meth:`clear_metrics`),
+        progress (:meth:`_reset_progress`), metrics (:meth:`clear_metrics`),
         and the step cache (:meth:`clear_cache`) — then rewinds the
         reproducibility sources that do not reset on their own, so a subsequent
         ``train()`` faithfully repeats the first. User-set checkpoint and
         environment extras are configuration, not training state, and are kept.
         """
         self.clear_setup()
-        self.reset_training_state()
+        self._reset_progress()
         self.clear_metrics()
         self.clear_cache()
         # The RNGs and the scaler's fp16 loss scale would otherwise carry over;
@@ -1033,7 +1033,7 @@ class BaseTrainer(abc.ABC):
 
         Removes only the trainer-owned artifacts — ``config.json``, the log, and
         any user files in ``run_dir`` are left untouched — for a clean slate. A
-        no-op (and silent) when none of them exist. ``prepare_training`` calls
+        no-op (and silent) when none of them exist. ``prepare_run`` calls
         this automatically when ``resume=False``.
         """
         dirs = (self._checkpoints_dir, self._metrics_dir, self._plots_dir)
@@ -1061,7 +1061,7 @@ class BaseTrainer(abc.ABC):
             self._current_epoch += 1
             yield self._current_epoch, num_epochs
 
-    def finalize_train_epoch(self, monitor_value: float | None = None) -> None:
+    def finalize_epoch(self, monitor_value: float | None = None) -> None:
         """
         Update early-stopping state and step the scheduler.
 
@@ -1075,14 +1075,14 @@ class BaseTrainer(abc.ABC):
         self._update_early_stopping(monitor_value)
         self._step_scheduler(monitor_value)
 
-    def reset_training_state(self) -> None:
+    def _reset_progress(self) -> None:
         """Reset the epoch counter, best-metric tracking, and early-stopping counters."""
         self._current_epoch = 0
         self._best_metric = self._worst_metric()
         self._best_epoch = None
         self._epochs_no_improve = 0
 
-    def is_training_complete(self) -> bool:
+    def is_run_complete(self) -> bool:
         """Return ``True`` if the epoch counter has reached ``num_epochs``.
 
         Always ``False`` when ``num_epochs`` is unset, since no training is configured.
@@ -1944,11 +1944,11 @@ class BaseTrainer(abc.ABC):
         self.clear_cache()
         with self._running(phase):
             self._set_training_mode(phase.training)
-            self.on_phase_start(epoch, phase)
+            self.on_phase_start(phase, epoch)
             metrics = self._iterate_phase(phase)
             self._record_epoch_metrics(metrics, phase.name)
             self._dash_update()
-            self.on_phase_end(epoch, phase, metrics)
+            self.on_phase_end(phase, epoch, metrics)
         # NOTE: no per-phase ``empty_cache()`` here — releasing cached blocks
         # back to the driver every phase forces the allocator to re-acquire
         # them next phase, which slows training. A single cleanup runs at the
@@ -1992,7 +1992,7 @@ class BaseTrainer(abc.ABC):
         # ``execute_step`` is a documented entry point of its own.
         with self._running(phase):
             batch = self._to_device(batch)
-            self.on_step_start(step, batch, phase)
+            self.on_step_start(phase, step, batch)
             # A training step fires the optimizer update only on the step that closes
             # an accumulation cycle (every step when accumulation_steps == 1).
             apply_update = phase.training and self._is_accumulation_boundary(step or 0, max_step)
@@ -2010,7 +2010,7 @@ class BaseTrainer(abc.ABC):
             )
             if self.record_step_metrics and phase.records_steps:
                 self._record_step_metrics(metrics, phase.name)
-            self.on_step_end(step, batch, metrics, phase)
+            self.on_step_end(phase, step, batch, metrics)
         return metrics
 
     def _compute_step(
@@ -2508,7 +2508,7 @@ class BaseTrainer(abc.ABC):
     def _announcing_failure(self, started: datetime, num_epochs: int) -> Iterator[None]:
         """Run a start-of-run or end-of-run hook as part of the run it belongs to.
 
-        ``on_training_start`` and ``on_training_end`` sit outside the loop, and so
+        ``on_run_start`` and ``on_run_end`` sit outside the loop, and so
         outside the handler that guards it — but the run has begun by the first
         and is not over until the second returns. If either raises, the run ended
         in a failure: the dashboard and the caller's ``notify`` are told so before

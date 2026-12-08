@@ -156,7 +156,7 @@ def test_a_notifier_that_fails_does_not_fail_the_run(run_dir, capsys):
     trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=broken)
     run(trainer)   # must not raise
 
-    assert trainer.is_training_complete()
+    assert trainer.is_run_complete()
     out = capsys.readouterr().out
     assert "notify failed" in out and "no route to host" in out
     assert "Notification sent" not in out, "the console must not claim a delivery that did not happen"
@@ -227,13 +227,13 @@ def test_notify_is_not_part_of_the_saved_config(run_dir):
 # ── Hooks that raise ──────────────────────────────────────────────────────────
 
 
-def test_a_failure_in_on_training_end_is_still_a_failure_that_gets_announced(run_dir):
+def test_a_failure_in_on_run_end_is_still_a_failure_that_gets_announced(run_dir):
     """The hook runs after the loop, but the run is not over until it returns: if it
     raises, the notice must say the run failed rather than never arrive."""
     said: list[Notice] = []
 
     class BadEnding(TinyTrainer):
-        def on_training_end(self) -> None:
+        def on_run_end(self) -> None:
             raise RuntimeError("could not upload the weights")
 
     trainer = BadEnding(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=said.append)
@@ -263,7 +263,7 @@ def test_a_failure_before_the_first_epoch_is_worded_as_one(run_dir):
     said: list[Notice] = []
 
     class NeverStarts(TinyTrainer):
-        def on_training_start(self) -> None:
+        def on_run_start(self) -> None:
             raise RuntimeError("no data")
 
     trainer = NeverStarts(num_epochs=3, run_dir=run_dir, use_progress_bar=False, notify=said.append)

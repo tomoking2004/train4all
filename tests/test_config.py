@@ -100,7 +100,7 @@ def test_resume_false_clears_the_previous_run(run_dir):
         num_epochs=2, learning_rate=0.1, run_dir=run_dir,
         resume=False, use_progress_bar=False,
     )
-    fresh.prepare_training()
+    fresh.prepare_run()
     assert fresh._current_epoch == 0, "a fresh run must not inherit the epoch counter"
     assert not fresh.get_latest_checkpoint_path().exists()
     assert fresh.get_config_path().exists(), "config.json is kept"

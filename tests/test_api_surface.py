@@ -147,20 +147,20 @@ def test_execute_step_runs_one_batch(trainer):
 def test_epoch_iterator_advances_the_counter(trainer):
     seen = [(e, m) for e, m in trainer.epoch_iterator()]
     assert seen == [(1, 3), (2, 3), (3, 3)]
-    assert trainer.is_training_complete()
+    assert trainer.is_run_complete()
 
 
 def test_a_custom_loop_can_be_assembled_from_the_blocks(run_dir):
     trainer = TinyTrainer(num_epochs=2, learning_rate=0.1,
                           run_dir=run_dir, use_progress_bar=False)
-    trainer.prepare_training()
+    trainer.prepare_run()
 
     train = Phase("train", make_loader(8), training=True)
     val = Phase("val", make_loader(8))
     for _epoch, _max_epoch in trainer.epoch_iterator():
         trainer.execute_phase(train)
         val_metrics = trainer.execute_phase(val)
-        trainer.finalize_train_epoch(val_metrics.get(trainer.monitor))
+        trainer.finalize_epoch(val_metrics.get(trainer.monitor))
         trainer.save_artifacts()
         if trainer.should_stop_early():
             break

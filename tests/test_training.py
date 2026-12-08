@@ -11,7 +11,7 @@ from train4all import Phase
 def test_an_epoch_runs_its_phases_in_order(trainer):
     seen: list[str] = []
 
-    trainer.on_phase_start = lambda _epoch, phase: seen.append(phase.name)
+    trainer.on_phase_start = lambda phase, _epoch: seen.append(phase.name)
     trainer.train(
         Phase("train", make_loader(8), training=True),
         Phase("val", make_loader(8)),

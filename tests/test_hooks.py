@@ -67,16 +67,16 @@ def test_the_hooks_fire_in_the_documented_order(run_dir):
     seen: list[str] = []
 
     class Recorder(TinyTrainer):
-        def on_training_start(self) -> None:
-            seen.append("training_start")
+        def on_run_start(self) -> None:
+            seen.append("run_start")
 
-        def on_train_epoch_start(self, epoch: int) -> None:
+        def on_epoch_start(self, epoch: int) -> None:
             seen.append("epoch_start")
 
-        def on_phase_start(self, epoch: int | None, phase: Phase) -> None:
+        def on_phase_start(self, phase: Phase, epoch: int | None) -> None:
             seen.append(f"phase_start:{phase.name}")
 
-        def on_step_start(self, step: int | None, batch: Any, phase: Phase) -> None:
+        def on_step_start(self, phase: Phase, step: int | None, batch: Any) -> None:
             seen.append("step_start")
 
         def on_after_backward(self) -> None:
@@ -85,23 +85,23 @@ def test_the_hooks_fire_in_the_documented_order(run_dir):
         def on_before_optimizer_step(self) -> None:
             seen.append("before_step")
 
-        def on_step_end(self, step, batch, metrics, phase) -> None:
+        def on_step_end(self, phase, step, batch, metrics) -> None:
             seen.append("step_end")
 
-        def on_phase_end(self, epoch, phase, metrics) -> None:
+        def on_phase_end(self, phase, epoch, metrics) -> None:
             seen.append(f"phase_end:{phase.name}")
 
-        def on_train_epoch_end(self, epoch: int) -> None:
+        def on_epoch_end(self, epoch: int) -> None:
             seen.append("epoch_end")
 
-        def on_training_end(self) -> None:
-            seen.append("training_end")
+        def on_run_end(self) -> None:
+            seen.append("run_end")
 
     trainer = Recorder(num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False)
     trainer.train(Phase("train", make_loader(4, batch_size=4), training=True))
 
-    assert seen[0] == "training_start"
-    assert seen[-1] == "training_end"
+    assert seen[0] == "run_start"
+    assert seen[-1] == "run_end"
     assert seen[1] == "epoch_start"
     assert seen[2] == "phase_start:train"
     # one batch: start -> backward -> step -> end
@@ -115,7 +115,7 @@ def test_epoch_metrics_are_recorded_before_the_phase_end_hook(run_dir):
     captured: list[int] = []
 
     class Peek(TinyTrainer):
-        def on_phase_end(self, epoch, phase, metrics) -> None:
+        def on_phase_end(self, phase, epoch, metrics) -> None:
             captured.append(len(self.get_epoch_metrics()["loss"][phase.name]))
 
     trainer = Peek(num_epochs=2, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False)
@@ -128,7 +128,7 @@ def test_the_cache_is_cleared_before_the_phase_start_hook(run_dir):
     seen: list[Any] = []
 
     class Peek(TinyTrainer):
-        def on_phase_start(self, epoch, phase) -> None:
+        def on_phase_start(self, phase, epoch) -> None:
             seen.append(self.get_cache("logits"))
 
     trainer = Peek(num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False)
@@ -260,7 +260,7 @@ def test_nothing_is_running_between_passes(run_dir):
     outside: list[Phase | None] = []
 
     class Peek(TinyTrainer):
-        def on_train_epoch_end(self, epoch: int) -> None:
+        def on_epoch_end(self, epoch: int) -> None:
             outside.append(self.current_phase)
 
     trainer = Peek(num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False)

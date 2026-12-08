@@ -101,7 +101,7 @@ trainer.train(
 )
 ```
 
-Run the full training loop. Calls `prepare_training()` first, then iterates epochs, running the given [phases](#phases) in order within each one, and handles early stopping, checkpointing, and dashboard updates automatically.
+Run the full training loop. Calls `prepare_run()` first, then iterates epochs, running the given [phases](#phases) in order within each one, and handles early stopping, checkpointing, and dashboard updates automatically.
 
 ```python
 metrics: dict[str, float] = trainer.test(test_loader, use_best=True)
@@ -191,21 +191,21 @@ Override any of these no-ops to inject logic at any stage of the loop:
 
 ```python
 # Training run
-def on_training_start(self) -> None: ...
-def on_training_end(self) -> None: ...
+def on_run_start(self) -> None: ...
+def on_run_end(self) -> None: ...
 def on_exception(self, exc: BaseException) -> None: ...                # loop aborted; re-raised afterwards
 
 # Epoch — the whole epoch, once per epoch
-def on_train_epoch_start(self, epoch: int) -> None: ...
-def on_train_epoch_end(self, epoch: int) -> None: ...
+def on_epoch_start(self, epoch: int) -> None: ...
+def on_epoch_end(self, epoch: int) -> None: ...
 
 # Phase — once per phase within the epoch
-def on_phase_start(self, epoch: int | None, phase: Phase) -> None: ...
-def on_phase_end(self, epoch: int | None, phase: Phase, metrics: dict[str, float]) -> None: ...
+def on_phase_start(self, phase: Phase, epoch: int | None) -> None: ...
+def on_phase_end(self, phase: Phase, epoch: int | None, metrics: dict[str, float]) -> None: ...
 
 # Step
-def on_step_start(self, step: int | None, batch: Any, phase: Phase) -> None: ...
-def on_step_end(self, step: int | None, batch: Any, metrics: dict[str, float], phase: Phase) -> None: ...
+def on_step_start(self, phase: Phase, step: int | None, batch: Any) -> None: ...
+def on_step_end(self, phase: Phase, step: int | None, batch: Any, metrics: dict[str, float]) -> None: ...
 
 # Optimization
 def on_set_training_mode(self, training: bool) -> None: ...
@@ -224,7 +224,7 @@ self.current_phase    # the Phase currently running, or None between passes
 self.training         # whether that pass computes gradients; False between passes
 ```
 
-Both are read-only views of the running pass rather than a second copy of it: the `Phase` stays the only source of truth and the trainer records merely which one is live, so `self.training` inside `compute_loss` cannot disagree with the `phase.training` its hooks are handed. The mark is scoped to the pass and unwinds when it ends, exceptions included. Note that it describes the **pass**, not the loop — `self.training` is `False` in `on_train_epoch_end`, which runs between passes, while [`is_training_complete()`](#state-inspection) is the question about the run.
+Both are read-only views of the running pass rather than a second copy of it: the `Phase` stays the only source of truth and the trainer records merely which one is live, so `self.training` inside `compute_loss` cannot disagree with the `phase.training` its hooks are handed. The mark is scoped to the pass and unwinds when it ends, exceptions included. Note that it describes the **pass**, not the loop — `self.training` is `False` in `on_epoch_end`, which runs between passes, while [`is_run_complete()`](#state-inspection) is the question about the run.
 
 A few timing guarantees worth knowing:
 
@@ -259,7 +259,7 @@ The cache is cleared automatically at the start of each phase, before `on_phase_
 When you need more control than `train()` provides, build your own loop using the building blocks:
 
 ```python
-trainer.prepare_training()  # print env, save config, run setup(), optional resume
+trainer.prepare_run()  # print env, save config, run setup(), optional resume
 
 train = Phase("train", train_loader, training=True)
 val   = Phase("val", val_loader)
@@ -268,7 +268,7 @@ for epoch, max_epoch in trainer.epoch_iterator():
     train_metrics = trainer.execute_phase(train, epoch=epoch)
     val_metrics   = trainer.execute_phase(val,   epoch=epoch)
 
-    trainer.finalize_train_epoch(val_metrics.get(trainer.monitor))
+    trainer.finalize_epoch(val_metrics.get(trainer.monitor))
     trainer.save_artifacts()   # checkpoints + metric plots + JSON export
 
     if trainer.should_stop_early():
@@ -293,7 +293,7 @@ for i, batch in enumerate(train_loader, 1):
 
 ## Resetting
 
-Composable building blocks for starting a *fresh* run without recreating the trainer — the same pieces `prepare_training()` calls internally when `resume=False` (see [`resume`](configuration.md#constructor-parameters)):
+Composable building blocks for starting a *fresh* run without recreating the trainer — the same pieces `prepare_run()` calls internally when `resume=False` (see [`resume`](configuration.md#constructor-parameters)):
 
 ```python
 trainer.reset_trainer()          # setup + training state + metrics + cache + RNGs + scaler
@@ -305,7 +305,6 @@ trainer.clear_models()           # drop the model registry alone
 trainer.clear_optimizer()        # drop the optimizer alone
 trainer.clear_scheduler()        # drop the scheduler alone
 trainer.ensure_setup()           # call setup() exactly once; a no-op on later calls
-trainer.reset_training_state()   # epoch counter, best-metric tracking, early-stopping counters
 trainer.reset_seed()             # reseed Python / NumPy / Torch RNGs from `seed`
 trainer.reset_scaler()           # rebuild the AMP GradScaler, discarding fp16 loss-scale adaptation
 ```
@@ -315,7 +314,7 @@ trainer.reset_scaler()           # rebuild the AMP GradScaler, discarding fp16 l
 ## State Inspection
 
 ```python
-trainer.is_training_complete()       # True when current_epoch >= num_epochs
+trainer.is_run_complete()            # True when current_epoch >= num_epochs
 trainer.is_best_epoch()              # True if this epoch set the best monitored value
 trainer.should_stop_early()          # True if patience is exhausted
 
