@@ -161,3 +161,36 @@ def test_a_run_with_nothing_to_resume_starts_from_its_own_seed(tmp_path):
 
     alone = initial_weights("alone", another_trainer_is_built=False)
     assert torch.equal(alone, initial_weights("first", another_trainer_is_built=True))
+
+
+def test_the_interval_defaults_to_epoch_and_is_kept_when_given(trainer):
+    trainer.ensure_setup()
+    trainer.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, T_max=2)
+    assert trainer._optimization.scheduler_interval == "epoch"
+
+    trainer.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, interval="step", T_max=2)
+    assert trainer._optimization.scheduler_interval == "step"
+
+
+def test_an_unknown_interval_is_refused_and_changes_nothing(trainer):
+    trainer.ensure_setup()
+    trainer.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, T_max=2)
+    before = trainer.scheduler
+
+    with pytest.raises(ValueError, match="interval"):
+        trainer.set_scheduler(
+            torch.optim.lr_scheduler.CosineAnnealingLR, interval="batch", T_max=2,
+        )
+    assert trainer.scheduler is before
+
+
+@pytest.mark.parametrize("as_instance", [False, True])
+def test_a_plateau_scheduler_refuses_the_step_interval(trainer, as_instance):
+    trainer.ensure_setup()
+    before = trainer.scheduler
+    plateau = torch.optim.lr_scheduler.ReduceLROnPlateau
+    scheduler = plateau(trainer.optimizer) if as_instance else plateau
+
+    with pytest.raises(ValueError, match="ReduceLROnPlateau"):
+        trainer.set_scheduler(scheduler, interval="step")
+    assert trainer.scheduler is before

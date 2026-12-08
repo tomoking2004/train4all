@@ -196,3 +196,15 @@ def test_a_subclass_widening_the_column_widens_its_banners(run_dir, capsys):
         )
 
     assert colon_of(Wide(run_dir=run_dir)) > colon_of(TinyTrainer(run_dir=run_dir))
+
+
+def test_a_per_step_scheduler_is_marked_in_the_optimization_banner(report, lines):
+    report.optimization(ValueError(), TypeError(), scheduler_interval="step")
+
+    assert rows(lines)["Scheduler"] == "TypeError (per step)"
+
+
+def test_a_per_epoch_scheduler_carries_no_mark(report, lines):
+    report.optimization(ValueError(), TypeError(), scheduler_interval="epoch")
+
+    assert rows(lines)["Scheduler"] == "TypeError"

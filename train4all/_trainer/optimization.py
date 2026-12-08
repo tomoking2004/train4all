@@ -3,8 +3,9 @@
 ``Optimization`` is the half of a training step that touches the parameters: the
 optimizer and its scheduler, mixed precision (the autocast dtype and fp16's loss
 scaler), and gradient accumulation with the weighting that keeps it a true mean.
-The order those happen in — scale, backward, normalize, unscale, clip, step — is
-what makes each of them correct, so it lives in one place.
+The order those happen in — scale, backward, normalize, unscale, clip, step, and
+then the scheduler, when it advances per step — is what makes each of them correct,
+so it lives in one place.
 
 Two things it deliberately does not do. It does not build the optimizer: which
 parameters, at which learning rate, is a question about the models and the trainer's
@@ -21,10 +22,19 @@ import torch
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
 
-__all__ = ["Optimization", "Scheduler", "validate_accumulation_steps", "validate_amp"]
+__all__ = [
+    "Optimization",
+    "Scheduler",
+    "SchedulerInterval",
+    "validate_accumulation_steps",
+    "validate_amp",
+]
 
 type Scheduler = LRScheduler | ReduceLROnPlateau
 """A learning-rate scheduler: one of the two unrelated classes torch gives them."""
+
+type SchedulerInterval = Literal["epoch", "step"]
+"""What a scheduler advances once per: an epoch, or an optimizer update."""
 
 
 def validate_amp(amp: bool | str | None) -> bool | Literal["bf16", "fp16"] | None:
@@ -75,6 +85,7 @@ class Optimization:
         self.accumulation_steps = accumulation_steps
         self.optimizer: Optimizer | None = None
         self.scheduler: Scheduler | None = None
+        self.scheduler_interval: SchedulerInterval = "epoch"
 
         # Autocast dtype: an explicit "bf16"/"fp16" selects it; anything else (the
         # ``None``/bool forms) defaults to bf16.
@@ -95,19 +106,30 @@ class Optimization:
     # ── Setting Up ────────────────────────────────────────────────────────────
 
     def set_scheduler(
-        self, scheduler: Scheduler | Callable[..., Scheduler], **kwargs: Any,
+        self,
+        scheduler: Scheduler | Callable[..., Scheduler],
+        *,
+        interval: SchedulerInterval = "epoch",
+        **kwargs: Any,
     ) -> None:
         """
         Hold *scheduler*, building it from its class around the optimizer if need be.
 
         Args:
             scheduler: A scheduler instance, or a class to build one from.
+            interval: What the scheduler advances once per: ``"epoch"``, or
+                ``"step"`` for every optimizer update.
             **kwargs: Further arguments for the class. Class form only.
 
         Raises:
+            ValueError: *interval* is neither ``"epoch"`` nor ``"step"``, or it is
+                ``"step"`` for a ``ReduceLROnPlateau``.
             TypeError: An instance was given alongside arguments that only build one.
             RuntimeError: A class was given before there is an optimizer to drive.
         """
+        # Checked at run time too: the value also arrives from untyped callers.
+        if interval not in ("epoch", "step"):
+            raise ValueError(f"interval must be 'epoch' or 'step'; got {interval!r}")
         # The two classes are named again rather than asked through ``Scheduler``,
         # because naming them is what lets the type checker verify the pair: a third
         # kind added to the alias survives this test, and the call below then fails to
@@ -120,20 +142,29 @@ class Optimization:
                     "arguments apply only when building one from its class, e.g. "
                     "set_scheduler(CosineAnnealingLR, T_max=self.num_epochs)."
                 )
-            self.scheduler = scheduler
-            return
-
-        if self.optimizer is None:
+        elif self.optimizer is None:
             raise RuntimeError(
                 "A scheduler built from its class needs the optimizer it drives; "
                 "call set_optimizer() first."
             )
-        self.scheduler = scheduler(self.optimizer, **kwargs)
+        else:
+            scheduler = scheduler(self.optimizer, **kwargs)
+
+        # After building, since only then is a class known for what it makes — and
+        # before storing, so a refused scheduler leaves the previous one in place.
+        if interval == "step" and isinstance(scheduler, ReduceLROnPlateau):
+            raise ValueError(
+                "ReduceLROnPlateau reads a metric that exists once per epoch, so it "
+                "cannot advance per step; use interval='epoch'."
+            )
+        self.scheduler = scheduler
+        self.scheduler_interval = interval
 
     def clear(self) -> None:
         """Forget the optimizer and the scheduler."""
         self.optimizer = None
         self.scheduler = None
+        self.scheduler_interval = "epoch"
 
     def reset_scaler(self) -> None:
         """Re-initialize the AMP ``GradScaler``, preserving whether it is enabled.
@@ -222,7 +253,8 @@ class Optimization:
         Normalize, clip, and apply the accumulated gradients: one optimizer step.
 
         Call it on the step that closes an accumulation cycle (see
-        :meth:`closes_cycle`) — every step, when ``accumulation_steps`` is ``1``.
+        :meth:`closes_cycle`) — every step, when ``accumulation_steps`` is ``1``. A
+        scheduler set to advance per step advances here, after the update.
 
         Args:
             max_grad_norm: Clip the global gradient norm to this before the update.
@@ -260,13 +292,26 @@ class Optimization:
             params = [p for group in optimizer.param_groups for p in group["params"]]
             torch.nn.utils.clip_grad_norm_(params, max_grad_norm)
         before_step()
+        # fp16's scaler skips the optimizer step when it finds a non-finite
+        # gradient, and lowers its scale in the same ``update()`` — the one sign of
+        # a skip it gives. (A disabled scaler steps always, and has no scale to read.)
+        scale = self.scaler.get_scale() if self.scaler.is_enabled() else None
         self.scaler.step(optimizer)
         self.scaler.update()
         optimizer.zero_grad(set_to_none=True)
+        stepped = scale is None or self.scaler.get_scale() >= scale
+        # A per-step scheduler counts optimizer updates, so an update that did not
+        # happen does not advance it.
+        if stepped and self.scheduler is not None and self.scheduler_interval == "step":
+            # Never a ReduceLROnPlateau: ``set_scheduler`` refuses that pairing.
+            cast(LRScheduler, self.scheduler).step()
 
-    def step_scheduler(self, metric: float | None = None) -> None:
+    def end_epoch(self, metric: float | None = None) -> None:
         """
-        Advance the scheduler by one epoch. A no-op without a scheduler.
+        Advance a per-epoch scheduler, at the end of an epoch.
+
+        A no-op without a scheduler, and for one that advances per step: that one
+        moved with each optimizer update already.
 
         Args:
             metric: The value ``ReduceLROnPlateau`` watches. Other schedulers
@@ -275,7 +320,7 @@ class Optimization:
         Raises:
             ValueError: The scheduler is a ``ReduceLROnPlateau`` and *metric* is ``None``.
         """
-        if self.scheduler is None:
+        if self.scheduler is None or self.scheduler_interval == "step":
             return
         if isinstance(self.scheduler, ReduceLROnPlateau):
             if metric is None:

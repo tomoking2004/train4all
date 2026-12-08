@@ -158,12 +158,23 @@ self.set_optimizer(torch.optim.AdamW([
 # optimizer, so `setup()` needs no local variable to hand it on.
 self.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, T_max=self.num_epochs)
 
+# A schedule that moves with every optimizer update (OneCycleLR, warm-up) takes
+# interval="step"; `total_steps` is the update count of the whole run.
+self.set_scheduler(
+    torch.optim.lr_scheduler.OneCycleLR, interval="step",
+    max_lr=0.1, total_steps=self.total_steps,
+)
+
 # Collect all trainable parameters (deduplicated) from registered models.
 params = self.get_trainable_params()
 
 # Restrict to specific models, or exclude some.
 params = self.get_trainable_params(targets="head", exclude_targets="encoder")
 ```
+
+`set_scheduler` advances the scheduler once per epoch by default. With `interval="step"` it advances once per optimizer update instead, and not at the end of the epoch. An update is not a batch: under `accumulation_steps > 1` the scheduler moves once per cycle, including a short last cycle of a loader whose length is known. `ReduceLROnPlateau` reads a per-epoch metric, so `interval="step"` with it raises `ValueError`; so does any `interval` other than `"epoch"` and `"step"`, and a refused call leaves the registered scheduler as it was. The startup summary marks a per-step scheduler, e.g. `OneCycleLR (per step)`.
+
+`total_steps` counts the optimizer updates of the whole run from the phases given to `train()`: for each `training=True` phase, `ceil(len(loader) / accumulation_steps)` times the epochs it runs in (`num_epochs // every`). A resumed run reports the same number, and early stopping does not shorten it. It is `None` when a training phase's loader has no length, and before `train()` has been called. `setup()` also runs for `test()`, `load_weights()` and a loop of your own, where no phases are known; if `setup()` has already run that way and read `total_steps` as `None`, `train()` warns that anything sized from it was built without it. Call `clear_setup()` before `train()` to build it again.
 
 `set_optimizer` reads the parameters at the moment you call it, so [`freeze()`](#model-management) belongs above it. A `learning_rate` dict keyed by model name is expanded into one param group per model, which is the one case where `targets` and `exclude_targets` are refused — the keys already name the models.
 
@@ -316,6 +327,7 @@ trainer.best_epoch                   # the epoch that set the best monitored val
 trainer.best_value                   # that value; None until a best epoch exists
 trainer.optimizer                    # the registered optimizer, or None
 trainer.scheduler                    # the registered scheduler, or None
+trainer.total_steps                  # optimizer updates in the whole run; None until train() is called, or if a training loader has no length
 ```
 
 The environment, model, and schedule tables are also available as plain dicts — the same values the console banner and the [dashboard](dashboard.md) are built from. `print_dict_tree` renders any dict in the trainer's own tree style:

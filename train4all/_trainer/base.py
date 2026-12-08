@@ -49,6 +49,7 @@ from train4all._trainer.notice import Notice
 from train4all._trainer.optimization import (
     Optimization,
     Scheduler,
+    SchedulerInterval,
     validate_accumulation_steps,
     validate_amp,
 )
@@ -342,6 +343,12 @@ class BaseTrainer(abc.ABC):
         # are keyed by name alone, so this is what lets a name be caught changing
         # hands (see ``_bind_phase_name``).
         self._phase_bindings: dict[str, Phase] = {}
+        # The phases of the run ``train()`` was last asked for, or None before it
+        # has been: what ``total_steps`` counts.
+        self._schedule: tuple[Phase, ...] | None = None
+        # Whether ``setup()`` read ``total_steps`` before there was a schedule to
+        # count it from (see ``train``).
+        self._total_steps_missed: bool = False
 
         # ── Internal: misc state ──────────────────────────────────────────────
         self._setup_done: bool = False
@@ -722,6 +729,9 @@ class BaseTrainer(abc.ABC):
         """
         num_epochs = self._require_num_epochs()
         self._validate_phases(phases)
+        # Before ``prepare_run``: ``setup()`` runs in there, and reads
+        # ``total_steps`` off this schedule.
+        self._schedule = phases
         self.prepare_run()
 
         if self.is_run_complete():
@@ -731,6 +741,18 @@ class BaseTrainer(abc.ABC):
         if self.should_stop_early():
             self.print("\n⏹️  Early stopping condition already met. No training will run.\n")
             return
+
+        if self._total_steps_missed:
+            # ``setup()`` had already run when this call brought the schedule — an
+            # earlier ``test()`` or ``load_weights()`` is enough — so whatever it
+            # sized from ``total_steps`` was sized from ``None``.
+            self.print(
+                "setup() ran before train() was called, so total_steps was None when "
+                "setup() read it. Anything sized from it (a per-step scheduler) was "
+                "built without it; call clear_setup() before train() to build it "
+                "again, with the schedule known.",
+                level="warning",
+            )
 
         self._print_schedule_summary(*phases)
         self._dash_init(phases)
@@ -987,6 +1009,40 @@ class BaseTrainer(abc.ABC):
     # so they are read-only.
 
     @property
+    def total_steps(self) -> int | None:
+        """The optimizer updates in the whole run, or ``None`` when unknown. Read-only.
+
+        What a scheduler that advances per step is sized by (see
+        :meth:`set_scheduler`). Counted from the phases given to :meth:`train`: over
+        all ``num_epochs``, each training phase contributes its loader's length
+        divided by ``accumulation_steps``, rounded up, for every epoch it runs in
+        (``every``). It is the whole run's count — the same on a resumed run, and
+        not shortened by early stopping.
+
+        ``None`` when it cannot be counted: a training phase's loader has no length,
+        or :meth:`train` has not been called yet — ``setup()`` also runs for
+        ``test()``, for ``load_weights()``, and under a loop of your own, none of
+        which carry a schedule.
+        """
+        if self._schedule is None or self.num_epochs is None:
+            # Noted only while ``setup()`` has yet to finish — the one reader whose
+            # result outlives the read (see ``train``). A later read from outside
+            # leaves the note as it is.
+            if not self._setup_done:
+                self._total_steps_missed = True
+            return None
+        total = 0
+        for phase in self._schedule:
+            if not phase.training:
+                continue
+            try:
+                num_steps = len(phase.loader)
+            except TypeError:
+                return None
+            total += math.ceil(num_steps / self.accumulation_steps) * (self.num_epochs // phase.every)
+        return total
+
+    @property
     def accumulation_steps(self) -> int:
         """The number of steps gradients are accumulated over. Read-only."""
         return self._optimization.accumulation_steps
@@ -1064,6 +1120,7 @@ class BaseTrainer(abc.ABC):
     def ensure_setup(self) -> None:
         """Call ``setup()`` exactly once; subsequent calls are no-ops."""
         if not self._setup_done:
+            self._total_steps_missed = False
             self.setup()
             self._setup_done = True
 
@@ -1160,7 +1217,7 @@ class BaseTrainer(abc.ABC):
     @final
     def finalize_epoch(self, monitor_value: float | None = None) -> None:
         """
-        Update early-stopping state and step the scheduler.
+        Update early-stopping state and step a per-epoch scheduler.
 
         Must be called *after* computing metrics and *before* saving
         checkpoints, as checkpoint decisions depend on the updated state.
@@ -1355,6 +1412,8 @@ class BaseTrainer(abc.ABC):
     def set_scheduler(
         self,
         scheduler: Scheduler | Callable[..., Scheduler],
+        *,
+        interval: SchedulerInterval = "epoch",
         **kwargs: Any,
     ) -> None:
         """
@@ -1367,18 +1426,31 @@ class BaseTrainer(abc.ABC):
 
         Args:
             scheduler: A scheduler instance, or a class to build one from.
+            interval: What the scheduler advances once per. ``"epoch"`` (default)
+                steps it at the end of each epoch, in :meth:`finalize_epoch`.
+                ``"step"`` steps it after every optimizer update — once per
+                ``accumulation_steps`` batches — which is what ``OneCycleLR`` and
+                warmup schedules are written for; size those with
+                :attr:`total_steps`.
             **kwargs: Further arguments for the class (``T_max``, ``gamma``, …).
                 Class form only.
 
         Raises:
+            ValueError: ``interval`` is neither ``"epoch"`` nor ``"step"``, or it is
+                ``"step"`` for a ``ReduceLROnPlateau``, whose metric exists once per
+                epoch.
             TypeError: An instance was given alongside arguments that only build one.
             RuntimeError: A class was given before ``set_optimizer()``.
 
         Example::
 
             self.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, T_max=self.num_epochs)
+            self.set_scheduler(
+                torch.optim.lr_scheduler.OneCycleLR, interval="step",
+                max_lr=0.1, total_steps=self.total_steps,
+            )
         """
-        self._optimization.set_scheduler(scheduler, **kwargs)
+        self._optimization.set_scheduler(scheduler, interval=interval, **kwargs)
 
     @final
     def get_trainable_params(
@@ -1954,6 +2026,7 @@ class BaseTrainer(abc.ABC):
         self._report.optimization(
             self._optimization.optimizer,
             self._optimization.scheduler,
+            scheduler_interval=self._optimization.scheduler_interval,
             accumulation_steps=self.accumulation_steps,
         )
 
@@ -2257,7 +2330,7 @@ class BaseTrainer(abc.ABC):
                 f"run a '{self.monitor_phase}' phase that reports '{self.monitor}' and "
                 "runs every epoch (every=1), or use a different scheduler."
             )
-        self._optimization.step_scheduler(monitor_value)
+        self._optimization.end_epoch(monitor_value)
 
     # ── Internal: Early Stopping / Mode ───────────────────────────────────────
 

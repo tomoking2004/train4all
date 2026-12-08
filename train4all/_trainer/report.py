@@ -80,6 +80,7 @@ class Report:
         optimizer: object | None,
         scheduler: object | None,
         *,
+        scheduler_interval: str = "epoch",
         accumulation_steps: int = 1,
     ) -> None:
         """
@@ -88,6 +89,8 @@ class Report:
         Args:
             optimizer: The registered optimizer, or ``None`` when none is set.
             scheduler: The registered scheduler, or ``None`` when none is set.
+            scheduler_interval: What the scheduler advances once per. Said only
+                for ``"step"``: per epoch is what a scheduler is assumed to be.
             accumulation_steps: Steps per optimizer update. Its row appears only
                 above ``1``, the point at which the setting is doing something.
         """
@@ -95,6 +98,8 @@ class Report:
             "Optimizer": self._class_name(optimizer),
             "Scheduler": self._class_name(scheduler),
         }
+        if scheduler is not None and scheduler_interval == "step":
+            tree["Scheduler"] += " (per step)"
         if accumulation_steps > 1:
             tree["Grad accumulation"] = f"{accumulation_steps} steps"
         self.tree(tree, header="⚡ Optimization")
