@@ -26,7 +26,7 @@ def run(trainer: TinyTrainer) -> None:
 
 def test_a_finished_run_is_announced_once_with_its_result(run_dir):
     said: list[Notice] = []
-    trainer = TinyTrainer(num_epochs=2, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = TinyTrainer(num_epochs=2, run_dir=run_dir, progress_bar=False, notify=said.append)
     run(trainer)
 
     assert len(said) == 1, "one run, one notification"
@@ -42,7 +42,7 @@ def test_an_early_stop_says_where_it_stopped_and_why(run_dir):
     """A run that cannot learn (lr = 0) stops improving at once, so patience ends it."""
     said: list[Notice] = []
     trainer = TinyTrainer(num_epochs=9, learning_rate=0.0, patience=1, run_dir=run_dir,
-                          use_progress_bar=False, notify=said.append)
+                          progress_bar=False, notify=said.append)
     run(trainer)
 
     assert len(said) == 1
@@ -71,7 +71,7 @@ class Interrupted(TinyTrainer):
 
 def test_a_failure_is_announced_with_its_cause_and_still_raised(run_dir):
     said: list[Notice] = []
-    trainer = Failing(num_epochs=3, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = Failing(num_epochs=3, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(RuntimeError, match="boom"):
         run(trainer)
 
@@ -86,7 +86,7 @@ def test_a_failure_is_announced_with_its_cause_and_still_raised(run_dir):
 
 def test_a_failure_after_progress_reports_the_result_so_far_and_how_to_resume(run_dir):
     said: list[Notice] = []
-    trainer = FailingLater(num_epochs=3, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = FailingLater(num_epochs=3, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(RuntimeError, match="boom"):
         run(trainer)
 
@@ -100,7 +100,7 @@ def test_a_failure_after_progress_reports_the_result_so_far_and_how_to_resume(ru
 
 def test_ctrl_c_is_an_interruption_not_a_failure(run_dir):
     said: list[Notice] = []
-    trainer = Interrupted(num_epochs=3, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = Interrupted(num_epochs=3, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(KeyboardInterrupt):
         run(trainer)
 
@@ -116,7 +116,7 @@ def test_the_title_is_one_ascii_line(run_dir):
     """It is sent as a mail subject and as an HTTP header, and neither takes a line
     break — nor, in a header, anything outside Latin-1."""
     said: list[Notice] = []
-    trainer = Failing(num_epochs=3, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = Failing(num_epochs=3, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(RuntimeError):
         run(trainer)
 
@@ -126,7 +126,7 @@ def test_the_title_is_one_ascii_line(run_dir):
 
 def test_the_body_says_when_and_where_it_ran(run_dir):
     said: list[Notice] = []
-    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=said.append)
     run(trainer)
 
     assert "\nStarted " in said[0].body and ", ended " in said[0].body
@@ -142,7 +142,7 @@ def test_str_is_the_title_and_the_body_together():
 
 
 def test_the_console_says_the_notice_went_out(run_dir, capsys):
-    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=lambda _notice: None)
+    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=lambda _notice: None)
     run(trainer)
 
     assert f"📨 Notification sent — {run_dir.name} finished" in capsys.readouterr().out
@@ -153,7 +153,7 @@ def broken(_notice: Notice) -> None:
 
 
 def test_a_notifier_that_fails_does_not_fail_the_run(run_dir, capsys):
-    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=broken)
+    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=broken)
     run(trainer)   # must not raise
 
     assert trainer.is_run_complete()
@@ -163,7 +163,7 @@ def test_a_notifier_that_fails_does_not_fail_the_run(run_dir, capsys):
 
 
 def test_a_notifier_that_fails_does_not_replace_the_runs_own_error(run_dir):
-    trainer = Failing(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=broken)
+    trainer = Failing(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=broken)
     with pytest.raises(RuntimeError, match="boom"):
         run(trainer)
 
@@ -175,7 +175,7 @@ def test_ctrl_c_during_the_notifier_is_the_users_and_carries_the_runs_error(run_
     def interrupted(_notice: Notice) -> None:
         raise KeyboardInterrupt
 
-    trainer = Failing(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=interrupted)
+    trainer = Failing(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=interrupted)
     with pytest.raises(KeyboardInterrupt) as caught:
         run(trainer)
 
@@ -195,7 +195,7 @@ def test_a_finished_run_is_announced_even_if_the_cleanup_after_it_is_cut_short(r
         def empty_cuda_cache() -> None:
             raise mishap
 
-    trainer = BadCleanup(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = BadCleanup(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(type(mishap)):
         run(trainer)
 
@@ -204,7 +204,7 @@ def test_a_finished_run_is_announced_even_if_the_cleanup_after_it_is_cut_short(r
 
 
 def test_without_notify_nothing_changes(run_dir, capsys):
-    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, use_progress_bar=False)
+    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, progress_bar=False)
     run(trainer)
 
     assert trainer.notify is None
@@ -218,7 +218,7 @@ def test_notify_must_be_callable(run_dir):
 
 def test_notify_is_not_part_of_the_saved_config(run_dir):
     """Where a message goes belongs to a person and a run, not to the experiment."""
-    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=print)
+    trainer = TinyTrainer(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=print)
     trainer.save_config()
 
     assert "notify" not in json.loads(trainer.get_config_path().read_text(encoding="utf-8"))
@@ -236,7 +236,7 @@ def test_a_failure_in_on_run_end_is_still_a_failure_that_gets_announced(run_dir)
         def on_run_end(self) -> None:
             raise RuntimeError("could not upload the weights")
 
-    trainer = BadEnding(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = BadEnding(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(RuntimeError, match="could not upload"):
         run(trainer)
 
@@ -251,7 +251,7 @@ def test_a_raising_on_exception_does_not_cost_the_run_its_notice(run_dir):
         def on_exception(self, exc: BaseException) -> None:
             raise ValueError("the handler itself broke")
 
-    trainer = BadHandler(num_epochs=1, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = BadHandler(num_epochs=1, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(ValueError, match="the handler itself broke"):
         run(trainer)
 
@@ -266,7 +266,7 @@ def test_a_failure_before_the_first_epoch_is_worded_as_one(run_dir):
         def on_run_start(self) -> None:
             raise RuntimeError("no data")
 
-    trainer = NeverStarts(num_epochs=3, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = NeverStarts(num_epochs=3, run_dir=run_dir, progress_bar=False, notify=said.append)
     with pytest.raises(RuntimeError, match="no data"):
         run(trainer)
 
@@ -278,7 +278,7 @@ def test_a_failure_before_the_first_epoch_is_worded_as_one(run_dir):
 def test_a_phase_that_runs_every_other_epoch_is_still_reported(run_dir):
     """Its series is shorter than the others', which once dropped it from the notice."""
     said: list[Notice] = []
-    trainer = TinyTrainer(num_epochs=2, run_dir=run_dir, use_progress_bar=False, notify=said.append)
+    trainer = TinyTrainer(num_epochs=2, run_dir=run_dir, progress_bar=False, notify=said.append)
     trainer.train(
         Phase("train", make_loader(8), training=True),
         Phase("val", make_loader(4, seed=1), every=2),

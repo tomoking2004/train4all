@@ -50,8 +50,8 @@ def test_clearing_empties_both_tables(store):
 
 
 def test_a_filtered_table_keeps_only_what_was_named(store):
-    assert store.epoch_table(["loss"], ["val"]) == {"loss": {"val": [0.6]}}
-    assert store.step_table(["missing"]) == {}
+    assert store.epoch_table(metric_names=["loss"], phase_names=["val"]) == {"loss": {"val": [0.6]}}
+    assert store.step_table(metric_names=["missing"]) == {}
 
 
 def test_filtering_returns_a_copy_rather_than_the_table(store):
@@ -185,7 +185,7 @@ def test_a_metric_with_nothing_recorded_is_not_plotted(tmp_path):
 def test_the_trainer_narrows_step_metrics_before_the_store_sees_them(run_dir):
     """`step_metric_names` is the trainer's setting, so the trainer applies it."""
     trainer = TinyTrainer(
-        num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
         record_step_metrics=True, step_metric_names=["loss"],
     )
     trainer.train(Phase("train", make_loader(4, batch_size=2), training=True))
@@ -197,7 +197,7 @@ def test_the_trainer_narrows_step_metrics_before_the_store_sees_them(run_dir):
 def test_the_trainer_reads_the_run_it_wrote(run_dir):
     """The public verbs and the standalone reader describe the same run."""
     trainer = TinyTrainer(
-        num_epochs=2, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(4), training=True))
     path = trainer.export_epoch_metrics()
@@ -208,7 +208,7 @@ def test_the_trainer_reads_the_run_it_wrote(run_dir):
 def test_a_setting_changed_after_construction_still_takes_effect(run_dir):
     """`step_metric_names` is a plain public attribute; reading it late is the point."""
     trainer = TinyTrainer(
-        num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
         record_step_metrics=True,
     )
     trainer.step_metric_names = ["accuracy"]
@@ -219,7 +219,7 @@ def test_a_setting_changed_after_construction_still_takes_effect(run_dir):
 
 def test_the_trainer_still_decides_where_a_plot_goes(run_dir):
     trainer = TinyTrainer(
-        num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
         record_step_metrics=True,
     )
     trainer.train(Phase("train", make_loader(4, batch_size=2), training=True))

@@ -54,12 +54,11 @@ An epoch is a sequence of **phases**, and `train()` takes that sequence directly
 
 The **name** is load-bearing: a phase name *is* a metric series, and nothing else keys the tables, the plots, or the exports. `train()` rejects a schedule with duplicate names outright; across separate calls the trainer cannot tell a collision from a curriculum deliberately continuing one series on a new loader, so it warns instead — but it never lets a name change hands in silence.
 
-A `Phase` is frozen, and two derived accessors answer the questions its raw fields only imply. The type of a metric function is exported as `MetricFn`, for annotating your own:
+A `Phase` is frozen, and a derived accessor answers a question its raw fields only imply. The type of a metric function is exported as `MetricFn`, for annotating your own:
 
 ```python
 from train4all import MetricFn, Phase     # MetricFn = Callable[[Any], dict[str, float]]
 
-phase.records_steps      # bool  — record_steps, resolved against training
 phase.runs_at(epoch)     # bool  — whether the phase runs at this 1-based epoch
 ```
 
@@ -264,7 +263,7 @@ trainer.prepare_run()  # print env, save config, run setup(), optional resume
 train = Phase("train", train_loader, training=True)
 val   = Phase("val", val_loader)
 
-for epoch, max_epoch in trainer.epoch_iterator():
+for epoch, num_epochs in trainer.epoch_iterator():
     train_metrics = trainer.execute_phase(train, epoch=epoch)
     val_metrics   = trainer.execute_phase(val,   epoch=epoch)
 

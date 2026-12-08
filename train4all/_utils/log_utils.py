@@ -39,7 +39,7 @@ __all__ = [
     "separator_rule",
 ]
 
-type LogLevel = Literal["info", "debug", "warn"]
+type LogLevel = Literal["info", "debug", "warning"]
 type Printer = Callable[[str], object]
 
 DEFAULT_KEY_WIDTH = 32
@@ -158,7 +158,7 @@ class TrainerLogger(Protocol):
     own logging backend.
     """
 
-    def log(self, msg: str | None = None, level: LogLevel = "info", *, indent: int = 0) -> None:
+    def log(self, msg: str | None = None, *, level: LogLevel = "info", indent: int = 0) -> None:
         """Emit *msg* at *level*, optionally indented by *indent* spaces."""
         ...
 
@@ -171,15 +171,15 @@ class UnifiedLogger:
         name: Unique name for the underlying ``logging.Logger`` instance.
         log_path: Output file path. File logging is disabled when ``None``.
         verbose: Echo log messages to stdout.
-        debug_mode: Enable debug-level output; ``"debug"``-level calls are
+        debug: Enable debug-level output; ``"debug"``-level calls are
             silently ignored when ``False``.
         file_mode: File open mode — ``"a"`` to append, ``"w"`` to overwrite.
     """
 
     _LEVEL_MAP: ClassVar[dict[LogLevel, tuple[int, str]]] = {
-        "debug": (logging.DEBUG,   "[DEBUG] "),
-        "info":  (logging.INFO,    ""),
-        "warn":  (logging.WARNING, "⚠️  "),
+        "debug":   (logging.DEBUG,   "[DEBUG] "),
+        "info":    (logging.INFO,    ""),
+        "warning": (logging.WARNING, "⚠️  "),
     }
 
     def __init__(
@@ -188,13 +188,13 @@ class UnifiedLogger:
         log_path: Path | str | None = None,
         *,
         verbose: bool = True,
-        debug_mode: bool = False,
+        debug: bool = False,
         file_mode: Literal["a", "w"] = "a",
     ) -> None:
         self.name = name
         self.log_path = Path(log_path) if log_path else None
         self.verbose = verbose
-        self.debug_mode = debug_mode
+        self.debug = debug
         self.file_mode = file_mode
         self.logger = self._setup_logger()
 
@@ -218,8 +218,8 @@ class UnifiedLogger:
     def log(
         self,
         msg: str | None = None,
-        level: LogLevel = "info",
         *,
+        level: LogLevel = "info",
         indent: int = 0,
     ) -> None:
         """
@@ -227,11 +227,11 @@ class UnifiedLogger:
 
         Args:
             msg: Message text. ``None`` emits an empty line.
-            level: Severity level — ``"info"``, ``"debug"``, or ``"warn"``.
+            level: Severity level — ``"info"``, ``"debug"``, or ``"warning"``.
             indent: Number of leading spaces added to non-empty lines.
         """
         log_level, prefix = self._LEVEL_MAP[level]
-        if log_level == logging.DEBUG and not self.debug_mode:
+        if log_level == logging.DEBUG and not self.debug:
             return
 
         for line in (msg or "").split("\n"):

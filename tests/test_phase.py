@@ -18,13 +18,13 @@ def test_every_must_be_at_least_one():
 
 
 def test_records_steps_follows_training_by_default():
-    assert Phase("train", make_loader(4), training=True).records_steps is True
-    assert Phase("val", make_loader(4)).records_steps is False
+    assert Phase("train", make_loader(4), training=True)._records_steps is True
+    assert Phase("val", make_loader(4))._records_steps is False
 
 
 def test_records_steps_can_be_forced_either_way():
-    assert Phase("val", make_loader(4), record_steps=True).records_steps is True
-    assert Phase("train", make_loader(4), training=True, record_steps=False).records_steps is False
+    assert Phase("val", make_loader(4), record_steps=True)._records_steps is True
+    assert Phase("train", make_loader(4), training=True, record_steps=False)._records_steps is False
 
 
 @pytest.mark.parametrize(
@@ -70,3 +70,8 @@ def test_a_schedule_summarizes_how_each_phase_runs():
 
 def test_an_empty_schedule_summarizes_to_nothing():
     assert schedule_summary() == {}
+
+
+def test_everything_after_the_loader_is_keyword_only():
+    with pytest.raises(TypeError):
+        Phase("a", make_loader(4), True)  # type: ignore[call-arg]

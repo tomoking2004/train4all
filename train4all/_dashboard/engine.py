@@ -156,26 +156,26 @@ def _json_safe(value: Any) -> Any:
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-@dataclass
+@dataclass(kw_only=True)
 class DashboardConfig:
     """
     Appearance and behaviour settings for the live training dashboard.
 
     All fields carry sensible defaults; specify only what you need to change.
     Whether there is a dashboard at all is not settled here — that is the
-    trainer's ``use_dashboard``, the one switch.
+    trainer's ``dashboard`` argument, the one switch.
 
     Attributes:
         filename: HTML shell filename written inside ``run_dir``.
         data_filename: JSON data file polled by the browser on every tick.
         poll_interval_ms: Browser polling interval in milliseconds.
-        open_on_start: Open in the system browser when
+        open_browser: Open in the system browser when
             :meth:`Dashboard.initialize` is called.
         stale_after_ms: Declare training *Offline* after this many ms without a
             heartbeat — an absolute timeout independent of ``poll_interval_ms``.
             Size it above your slowest synchronous pause (large saves, heavy
             plotting).
-        use_server: Start a local HTTP server so the browser can ``fetch()`` the
+        serve: Start a local HTTP server so the browser can ``fetch()`` the
             JSON data file — required for Chrome and Edge, which block
             cross-origin ``fetch()`` on ``file://`` pages. The server runs in a
             daemon thread and exits with the process.
@@ -183,9 +183,9 @@ class DashboardConfig:
     filename: str = "dashboard.html"
     data_filename: str = "dashboard_data.json"
     poll_interval_ms: int = 500
-    open_on_start: bool = True
+    open_browser: bool = True
     stale_after_ms: int = 30000
-    use_server: bool = True
+    serve: bool = True
 
 
 # ── Phase Schedule ────────────────────────────────────────────────────────────
@@ -259,7 +259,7 @@ class Dashboard:
         self._monitor: str = "loss"
         self._monitor_phase: str = "val"
         self._server_port: int | None = None
-        self._last_max_step: int = 0
+        self._last_num_steps: int = 0
         # Where the run last was, kept so that a run cut short can be shown at the
         # step it reached rather than at the end of a phase it never finished.
         self._last_step: int = 0
@@ -356,7 +356,7 @@ class Dashboard:
         # heartbeat.
         self._error = None
         self._learning_rate = self._gpu_mem = None
-        self._last_max_step = self._last_step = self._last_phase_max = 0
+        self._last_num_steps = self._last_step = self._last_phase_max = 0
         self._last_phase = self._step_phase = ""
         self._step_loss.clear()
         self._step_nums.clear()
@@ -373,15 +373,15 @@ class Dashboard:
         )
         self._atomic_write(self._html_path, html_content)
         self._write_data(
-            epoch=0, max_epoch=0, step=0, max_step=0,
+            epoch=0, num_epochs=0, step=0, num_steps=0,
             epoch_metrics={}, step_metrics=None, phase_name="",
-            best_metric=float("inf"), best_epoch=None,
+            best_value=float("inf"), best_epoch=None,
         )
 
-        if self._config.use_server and self._server_port is None:
+        if self._config.serve and self._server_port is None:
             self._start_http_server()
 
-        if self._config.open_on_start:
+        if self._config.open_browser:
             self.open_browser()
 
         self._start_keepalive()
@@ -398,15 +398,15 @@ class Dashboard:
     def update(
         self,
         epoch: int,
-        max_epoch: int,
+        num_epochs: int,
         epoch_metrics: MetricTable | None = None,
-        best_metric: float = float("inf"),
+        best_value: float = float("inf"),
         best_epoch: int | None = None,
         *,
         epochs_no_improve: int = 0,
         is_gradient_phase: bool = False,
         step: int = 0,
-        max_step: int = 0,
+        num_steps: int = 0,
         step_metrics: dict[str, float] | None = None,
         phase_name: str = "",
         learning_rate: float | list[float] | None = None,
@@ -422,15 +422,15 @@ class Dashboard:
 
         Args:
             epoch: Current epoch number (1-based).
-            max_epoch: Total number of training epochs.
+            num_epochs: Total number of training epochs.
             epoch_metrics: Accumulated per-epoch metrics keyed by metric then
                 phase name.
-            best_metric: Best monitored value recorded so far.
-            best_epoch: Epoch that achieved ``best_metric``.
+            best_value: Best monitored value recorded so far.
+            best_epoch: Epoch that achieved ``best_value``.
             epochs_no_improve: Consecutive epochs without an improvement.
             is_gradient_phase: Whether the active phase performs gradient updates.
             step: Current step within the active phase (1-based).
-            max_step: Total number of steps in the active phase.
+            num_steps: Total number of steps in the active phase.
             step_metrics: Per-metric scalar values for the most recent step.
             phase_name: Name of the active phase — one of the names given to
                 :meth:`initialize` (e.g. ``"train"``).
@@ -441,10 +441,10 @@ class Dashboard:
                 meter. ``None`` keeps the last reading; the meter stays hidden
                 until there has been one.
         """
-        if max_step > 0:
-            self._last_max_step = max_step
+        if num_steps > 0:
+            self._last_num_steps = num_steps
         if phase_name:
-            self._last_step, self._last_phase, self._last_phase_max = step, phase_name, max_step
+            self._last_step, self._last_phase, self._last_phase_max = step, phase_name, num_steps
         if learning_rate is not None:
             self._learning_rate = learning_rate
         if gpu_mem is not None:
@@ -465,9 +465,9 @@ class Dashboard:
                 self._step_loss.append(float(loss))
                 self._step_nums.append(int(step))
         self._write_data(
-            epoch, max_epoch, step, max_step,
+            epoch, num_epochs, step, num_steps,
             epoch_metrics or {}, step_metrics, phase_name,
-            best_metric, best_epoch, epochs_no_improve, is_gradient_phase,
+            best_value, best_epoch, epochs_no_improve, is_gradient_phase,
         )
 
     def heartbeat(self) -> None:
@@ -484,9 +484,9 @@ class Dashboard:
     def finalize(
         self,
         epoch: int,
-        max_epoch: int,
+        num_epochs: int,
         epoch_metrics: MetricTable | None = None,
-        best_metric: float = float("inf"),
+        best_value: float = float("inf"),
         best_epoch: int | None = None,
         *,
         epochs_no_improve: int = 0,
@@ -507,17 +507,17 @@ class Dashboard:
 
         Args:
             epoch: Final epoch number reached.
-            max_epoch: Total number of training epochs.
+            num_epochs: Total number of training epochs.
             epoch_metrics: All accumulated epoch metrics.
-            best_metric: Best monitored value achieved.
-            best_epoch: Epoch that achieved ``best_metric``.
+            best_value: Best monitored value achieved.
+            best_epoch: Epoch that achieved ``best_value``.
             epochs_no_improve: Consecutive epochs without an improvement.
             error: The exception that ended the run, if one did.
         """
         self._keepalive_stop.set()
         if error is None:
             self._status = "completed"
-            step = max_step = self._last_max_step
+            step = num_steps = self._last_num_steps
             phase = ""
         else:
             self._status = "interrupted" if isinstance(error, KeyboardInterrupt) else "failed"
@@ -525,11 +525,11 @@ class Dashboard:
             # The step, its phase and that phase's length travel together: the
             # length of whichever phase last had one would pair "step 900" with
             # another phase's 620.
-            step, max_step, phase = self._last_step, self._last_phase_max, self._last_phase
+            step, num_steps, phase = self._last_step, self._last_phase_max, self._last_phase
         self._write_data(
-            epoch, max_epoch, step, max_step,
+            epoch, num_epochs, step, num_steps,
             epoch_metrics or {}, None, phase,
-            best_metric, best_epoch, epochs_no_improve,
+            best_value, best_epoch, epochs_no_improve,
         )
         self._embed_data_in_html()
 
@@ -568,13 +568,13 @@ class Dashboard:
     def _write_data(
         self,
         epoch: int,
-        max_epoch: int,
+        num_epochs: int,
         step: int,
-        max_step: int,
+        num_steps: int,
         epoch_metrics: MetricTable,
         step_metrics: dict[str, float] | None,
         phase_name: str,
-        best_metric: float,
+        best_value: float,
         best_epoch: int | None,
         epochs_no_improve: int = 0,
         is_gradient_phase: bool = False,
@@ -584,9 +584,9 @@ class Dashboard:
             "status":             self._status,
             "error":              self._error,
             "current_epoch":      epoch,
-            "max_epoch":          max_epoch,
+            "num_epochs":         num_epochs,
             "current_step":       step,
-            "max_step":           max_step,
+            "num_steps":          num_steps,
             "epoch_metrics":      epoch_metrics,
             "last_step_metrics":  step_metrics,
             "last_phase":         phase_name,
@@ -597,7 +597,7 @@ class Dashboard:
             # ``best_epoch is None`` is the single source of truth for "no best
             # yet" — this avoids depending on the ±inf sentinel, which differs
             # between min- and max-mode monitoring.
-            "best_metric":        None if best_epoch is None else best_metric,
+            "best_value":         None if best_epoch is None else best_value,
             "best_epoch":         best_epoch,
             "epochs_no_improve":  epochs_no_improve,
             "step_loss":          list(self._step_loss),

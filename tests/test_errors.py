@@ -29,7 +29,7 @@ def test_an_unknown_amp_mode_is_rejected(run_dir):
 
 
 def test_epoch_iterator_needs_num_epochs(run_dir):
-    trainer = TinyTrainer(run_dir=run_dir, use_progress_bar=False)
+    trainer = TinyTrainer(run_dir=run_dir, progress_bar=False)
     with pytest.raises(ValueError, match="num_epochs"):
         list(trainer.epoch_iterator())
 
@@ -40,7 +40,7 @@ def test_training_without_an_optimizer_is_a_runtime_error(run_dir):
             self.net = torch.nn.Linear(4, 3)
             self.set_models({"net": self.net})      # no set_optimizer
 
-    trainer = NoOptimizer(num_epochs=1, run_dir=run_dir, use_progress_bar=False)
+    trainer = NoOptimizer(num_epochs=1, run_dir=run_dir, progress_bar=False)
     with pytest.raises(RuntimeError, match="optimizer is required"):
         trainer.train(Phase("train", make_loader(8), training=True))
 
@@ -56,7 +56,7 @@ def test_reduce_lr_on_plateau_without_its_metric_says_so(run_dir):
 
     trainer = Plateau(
         num_epochs=2, learning_rate=0.1, run_dir=run_dir,
-        monitor_phase="val", use_progress_bar=False,
+        monitor_phase="val", progress_bar=False,
     )
     with pytest.raises(ValueError, match="ReduceLROnPlateau requires"):
         trainer.train(Phase("train", make_loader(8), training=True))   # no 'val' phase
@@ -68,7 +68,7 @@ def test_a_scheduler_that_needs_no_metric_just_steps(run_dir):
             super().setup()
             self.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, T_max=2)
 
-    trainer = Cosine(num_epochs=2, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False)
+    trainer = Cosine(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
     trainer.train(Phase("train", make_loader(8), training=True))
     assert trainer._optimizer is not None, "setup() bound no optimizer"
     assert trainer._optimizer.param_groups[0]["lr"] < 0.1, "the scheduler never stepped"

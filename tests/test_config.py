@@ -9,7 +9,7 @@ from train4all import Phase
 
 
 def test_only_customized_arguments_are_recorded(run_dir):
-    trainer = TinyTrainer(num_epochs=5, run_dir=run_dir, use_progress_bar=False)
+    trainer = TinyTrainer(num_epochs=5, run_dir=run_dir, progress_bar=False)
     trainer.save_config()
     config = json.loads(trainer.get_config_path().read_text(encoding="utf-8"))
 
@@ -20,7 +20,7 @@ def test_only_customized_arguments_are_recorded(run_dir):
 
 
 def test_the_resolved_device_is_always_pinned(run_dir):
-    trainer = TinyTrainer(run_dir=run_dir, use_progress_bar=False)
+    trainer = TinyTrainer(run_dir=run_dir, progress_bar=False)
     trainer.save_config()
     config = json.loads(trainer.get_config_path().read_text(encoding="utf-8"))
     assert config["device"] == str(trainer.device)
@@ -30,7 +30,7 @@ def test_from_config_reconstructs_the_trainer(run_dir):
     original = TinyTrainer(
         num_epochs=7, learning_rate=0.05, run_dir=run_dir, seed=3,
         patience=2, monitor="accuracy", monitor_mode="max", accumulation_steps=2,
-        use_progress_bar=False,
+        progress_bar=False,
     )
     original.save_config()
 
@@ -45,13 +45,13 @@ def test_from_config_reconstructs_the_trainer(run_dir):
 
 
 def test_overrides_beat_the_file(run_dir):
-    TinyTrainer(num_epochs=7, run_dir=run_dir, use_progress_bar=False).save_config()
+    TinyTrainer(num_epochs=7, run_dir=run_dir, progress_bar=False).save_config()
     rebuilt = TinyTrainer.from_config(run_dir, num_epochs=99, run_dir=run_dir)
     assert rebuilt.num_epochs == 99
 
 
 def test_custom_metadata_is_kept_in_the_file_but_ignored_on_reload(run_dir):
-    trainer = TinyTrainer(num_epochs=2, run_dir=run_dir, use_progress_bar=False)
+    trainer = TinyTrainer(num_epochs=2, run_dir=run_dir, progress_bar=False)
     trainer.update_config({"experiment": "baseline"})
     trainer.save_config()
 
@@ -92,13 +92,13 @@ def test_accumulation_steps_is_rejected_not_clamped(run_dir, bad):
 
 
 def test_resume_false_clears_the_previous_run(run_dir):
-    first = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False)
+    first = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
     first.train(Phase("train", make_loader(8), training=True))
     assert first.get_latest_checkpoint_path().exists()
 
     fresh = TinyTrainer(
         num_epochs=2, learning_rate=0.1, run_dir=run_dir,
-        resume=False, use_progress_bar=False,
+        resume=False, progress_bar=False,
     )
     fresh.prepare_run()
     assert fresh._current_epoch == 0, "a fresh run must not inherit the epoch counter"

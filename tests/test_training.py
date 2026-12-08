@@ -31,7 +31,7 @@ def test_every_phase_gets_its_own_metric_series(trainer):
 
 def test_a_phase_with_every_sits_out_the_epochs_it_skips(run_dir):
     trainer = TinyTrainer(
-        num_epochs=6, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=6, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
     )
     trainer.train(
         Phase("train", make_loader(8), training=True),
@@ -67,7 +67,7 @@ def test_phase_names_must_be_unique(trainer):
 
 
 def test_train_requires_num_epochs(run_dir):
-    trainer = TinyTrainer(run_dir=run_dir, use_progress_bar=False)
+    trainer = TinyTrainer(run_dir=run_dir, progress_bar=False)
     with pytest.raises(ValueError, match="num_epochs"):
         trainer.train(Phase("train", make_loader(8), training=True))
 
@@ -76,7 +76,7 @@ def test_early_stopping_reads_the_monitored_phase(run_dir):
     trainer = TinyTrainer(
         num_epochs=20, learning_rate=0.0,          # a flat run: nothing ever improves
         run_dir=run_dir, patience=2, monitor="loss", monitor_phase="val",
-        use_progress_bar=False,
+        progress_bar=False,
     )
     trainer.train(
         Phase("train", make_loader(8), training=True),
@@ -97,7 +97,7 @@ class WithTestMetrics(TinyTrainer):
 
 def test_the_dataloader_shorthand_builds_the_canonical_test_phase(run_dir):
     trainer = WithTestMetrics(
-        num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
     metrics = trainer.test(make_loader(8))
@@ -110,7 +110,7 @@ def test_the_dataloader_shorthand_builds_the_canonical_test_phase(run_dir):
 def test_test_takes_a_phase_so_two_test_sets_keep_their_own_names(run_dir):
     """The reason test() speaks Phase: without a name, two test sets concatenate."""
     trainer = WithTestMetrics(
-        num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
     trainer.test(Phase("test_id", make_loader(8), metric_fn=trainer.compute_test_metrics))
@@ -124,7 +124,7 @@ def test_test_takes_a_phase_so_two_test_sets_keep_their_own_names(run_dir):
 def test_a_phase_passed_to_test_means_what_it_means_everywhere_else(run_dir):
     """Nothing is injected: metric_fn=None is compute_metrics, as in any other phase."""
     trainer = WithTestMetrics(
-        num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
     metrics = trainer.test(Phase("audit", make_loader(8)))
@@ -165,3 +165,8 @@ def test_the_cache_is_cleared_between_phases(trainer):
     trainer.set_cache("stale", "value")
     trainer.execute_phase(Phase("val", make_loader(8)))
     assert trainer.get_cache("stale") is None
+
+
+def test_test_takes_use_best_by_keyword_only(trainer):
+    with pytest.raises(TypeError):
+        trainer.test(make_loader(4), True)

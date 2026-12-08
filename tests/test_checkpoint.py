@@ -16,7 +16,7 @@ def test_a_full_checkpoint_round_trips(trainer):
     epoch = trainer._current_epoch
 
     reloaded = TinyTrainer(
-        num_epochs=3, learning_rate=0.1, run_dir=trainer.run_dir, use_progress_bar=False,
+        num_epochs=3, learning_rate=0.1, run_dir=trainer.run_dir, progress_bar=False,
     )
     reloaded.load_latest_checkpoint()
 
@@ -65,7 +65,7 @@ def test_extras_are_restored_on_load(trainer):
     trainer.update_checkpoint_extras({"note": "baseline"})
     trainer.save_checkpoint(trainer.run_dir / "c.pth")
 
-    fresh = TinyTrainer(run_dir=trainer.run_dir, use_progress_bar=False)
+    fresh = TinyTrainer(run_dir=trainer.run_dir, progress_bar=False)
     fresh.load_checkpoint(trainer.run_dir / "c.pth")
     assert fresh.get_checkpoint_extras() == {"note": "baseline"}
 
@@ -80,19 +80,19 @@ def test_excluded_models_stay_out_of_the_file(trainer):
 def test_legacy_training_state_keys_are_normalized():
     """Old files stored best_val_loss / best_val_epoch; readers must not care."""
     ckpt = Checkpoint({"training_state": {"best_val_loss": 0.25, "best_val_epoch": 4}})
-    assert ckpt.training_state["best_metric"] == 0.25
+    assert ckpt.training_state["best_value"] == 0.25
     assert ckpt.training_state["best_epoch"] == 4
 
 
 def test_a_canonical_key_wins_over_its_legacy_twin():
-    ckpt = Checkpoint({"training_state": {"best_metric": 1.0, "best_val_loss": 9.0}})
-    assert ckpt.training_state["best_metric"] == 1.0
+    ckpt = Checkpoint({"training_state": {"best_value": 1.0, "best_val_loss": 9.0}})
+    assert ckpt.training_state["best_value"] == 1.0
 
 
 def test_the_best_checkpoint_tracks_the_monitored_metric(run_dir):
     trainer = TinyTrainer(
         num_epochs=4, learning_rate=0.1, run_dir=run_dir,
-        monitor="loss", monitor_mode="min", monitor_phase="val", use_progress_bar=False,
+        monitor="loss", monitor_mode="min", monitor_phase="val", progress_bar=False,
     )
     trainer.train(
         Phase("train", make_loader(16), training=True),
@@ -108,7 +108,7 @@ def test_save_checkpoints_serializes_once_and_copies_the_rest(run_dir, monkeypat
     """best.pth and the periodic file are byte copies of latest.pth, not a second torch.save."""
     trainer = TinyTrainer(
         num_epochs=1, learning_rate=0.1, run_dir=run_dir,
-        monitor="loss", monitor_phase="val", save_interval=1, use_progress_bar=False,
+        monitor="loss", monitor_phase="val", save_every=1, progress_bar=False,
     )
     serialized: list[Path] = []
     real_save = Checkpoint.save
@@ -133,7 +133,7 @@ def test_a_failed_latest_write_is_not_copied_over_best(run_dir, monkeypatch):
     """The atomic save leaves last epoch's latest.pth intact; copying it would stamp a stale state as best."""
     trainer = TinyTrainer(
         num_epochs=1, learning_rate=0.1, run_dir=run_dir,
-        monitor="loss", monitor_phase="val", use_progress_bar=False,
+        monitor="loss", monitor_phase="val", progress_bar=False,
     )
     trainer.train(
         Phase("train", make_loader(8), training=True),
@@ -175,7 +175,7 @@ def test_an_interrupted_save_leaves_the_previous_file_untouched(run_dir, monkeyp
 def test_an_interrupted_copy_leaves_the_previous_best_untouched(run_dir, monkeypatch):
     trainer = TinyTrainer(
         num_epochs=1, learning_rate=0.1, run_dir=run_dir,
-        monitor="loss", monitor_phase="val", use_progress_bar=False,
+        monitor="loss", monitor_phase="val", progress_bar=False,
     )
     trainer.train(
         Phase("train", make_loader(8), training=True),

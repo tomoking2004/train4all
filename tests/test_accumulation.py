@@ -55,7 +55,7 @@ class GradCapture(TinyTrainer):
 def _run(run_dir, *, batch_size: int, accumulation_steps: int, **kw) -> GradCapture:
     trainer = GradCapture(
         num_epochs=1, learning_rate=0.1, run_dir=run_dir,
-        accumulation_steps=accumulation_steps, use_progress_bar=False, **kw,
+        accumulation_steps=accumulation_steps, progress_bar=False, **kw,
     )
     trainer.train(Phase("train", _loader(batch_size), training=True))
     return trainer
@@ -110,13 +110,13 @@ def test_get_batch_weight_override_is_what_normalizes_the_gradient(tmp_path):
     """Overriding the weight must still reconstruct the full-batch gradient."""
     full = TokenWeighted(
         num_epochs=1, learning_rate=0.1, run_dir=tmp_path / "full",
-        accumulation_steps=1, use_progress_bar=False,
+        accumulation_steps=1, progress_bar=False,
     )
     full.train(Phase("train", _loader(8), training=True))
 
     split = TokenWeighted(
         num_epochs=1, learning_rate=0.1, run_dir=tmp_path / "split",
-        accumulation_steps=2, use_progress_bar=False,
+        accumulation_steps=2, progress_bar=False,
     )
     split.train(Phase("train", _loader(5), training=True))
 

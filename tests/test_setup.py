@@ -48,7 +48,7 @@ def test_the_class_form_supplies_the_parameters_and_the_learning_rate(trainer):
 
 
 def test_targets_and_exclude_targets_restrict_the_parameters(run_dir):
-    trainer = TwoModels(learning_rate=0.1, run_dir=run_dir, use_progress_bar=False)
+    trainer = TwoModels(learning_rate=0.1, run_dir=run_dir, progress_bar=False)
     trainer.ensure_setup()
     head = trainer.get_trainable_params("head")
 
@@ -65,7 +65,7 @@ def test_further_arguments_reach_the_class_and_an_explicit_lr_wins(trainer):
 
 def test_an_unset_learning_rate_is_dropped_rather_than_passed_as_none(run_dir):
     """The whole point of leaving it unset: learning-rate-free optimizers take no lr."""
-    trainer = TinyTrainer(run_dir=run_dir, use_progress_bar=False)
+    trainer = TinyTrainer(run_dir=run_dir, progress_bar=False)
     trainer.ensure_setup()
 
     _, kwargs = built(trainer)
@@ -75,7 +75,7 @@ def test_an_unset_learning_rate_is_dropped_rather_than_passed_as_none(run_dir):
 def test_a_per_group_learning_rate_becomes_one_param_group_per_model(run_dir):
     trainer = TwoModels(
         learning_rate={"net": 1e-4, "head": 1e-3},
-        run_dir=run_dir, use_progress_bar=False,
+        run_dir=run_dir, progress_bar=False,
     )
     trainer.ensure_setup()
 
@@ -106,7 +106,7 @@ def test_an_instance_refuses_the_arguments_that_only_build_one(trainer):
 def test_a_per_group_learning_rate_refuses_targets(run_dir):
     """The dict keys already name the models; a second way to say it could only disagree."""
     trainer = TwoModels(
-        learning_rate={"net": 1e-4}, run_dir=run_dir, use_progress_bar=False,
+        learning_rate={"net": 1e-4}, run_dir=run_dir, progress_bar=False,
     )
     trainer.ensure_setup()
 
@@ -132,7 +132,7 @@ def test_a_scheduler_class_before_the_optimizer_says_so(run_dir):
             self.set_models({"net": self.net})
             self.set_scheduler(torch.optim.lr_scheduler.CosineAnnealingLR, T_max=2)
 
-    trainer = NoOptimizer(run_dir=run_dir, use_progress_bar=False)
+    trainer = NoOptimizer(run_dir=run_dir, progress_bar=False)
     with pytest.raises(RuntimeError, match="needs the optimizer it drives"):
         trainer.ensure_setup()
 

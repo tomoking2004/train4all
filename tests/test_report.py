@@ -86,7 +86,7 @@ def test_status_dates_the_best_value_by_its_epoch(report, lines):
         monitor="val loss",
         best_value=0.125,
         best_epoch=3,
-        stagnant_epochs=4,
+        epochs_no_improve=4,
         latest={},
     )
 
@@ -104,7 +104,7 @@ def test_status_reads_the_absent_best_off_the_epoch_and_not_the_value(report, li
         monitor="val loss",
         best_value=float("inf"),
         best_epoch=None,
-        stagnant_epochs=0,
+        epochs_no_improve=0,
         latest={},
     )
 
@@ -118,7 +118,7 @@ def test_status_shows_a_dash_where_nothing_has_been_recorded(report, lines):
         monitor="val loss",
         best_value=0.5,
         best_epoch=1,
-        stagnant_epochs=0,
+        epochs_no_improve=0,
         latest={},
     )
 
@@ -173,7 +173,7 @@ def test_a_logger_swapped_after_construction_still_receives_the_banners(trainer)
     collected: list[str] = []
 
     class Collector:
-        def log(self, msg=None, level="info", *, indent=0):
+        def log(self, msg=None, *, level="info", indent=0):
             collected.append(msg or "")
 
     trainer.logger = Collector()

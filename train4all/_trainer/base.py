@@ -156,20 +156,20 @@ class BaseTrainer(abc.ABC):
             unattended, and could otherwise never be anything but complete.
             :meth:`snapshot_run` overrides it for a single call.
         resume: Resume from the latest checkpoint at the start of training.
-        save_interval: Save a periodic checkpoint every *N* epochs.
+        save_every: Save a periodic checkpoint every *N* epochs.
         record_step_metrics: Record per-step metrics. The master switch; each
             phase decides whether it takes part (see ``Phase.record_steps``,
             which defaults to the training phases).
         step_metric_names: Step metric names to record. ``None`` records all.
-        pbar_metric_names: Metric names shown in the tqdm postfix. ``None`` hides all
+        progress_bar: Show tqdm progress bars during epoch iteration.
+        progress_bar_metrics: Metric names shown in the tqdm postfix. ``None`` hides all
             metrics; GPU memory is always shown on CUDA regardless.
-        use_progress_bar: Show tqdm progress bars during epoch iteration.
-        debug_mode: Enable debug-level logging (forwarded to the logger).
+        debug: Enable debug-level logging (forwarded to the logger).
         logger: Any object satisfying the :class:`TrainerLogger` protocol.
             A default ``UnifiedLogger`` is created if ``None``.
-        use_dashboard: Enable the live web dashboard.
-        dashboard_config: Dashboard appearance and behaviour settings.
-            A default :class:`DashboardConfig` is used when ``None``.
+        dashboard: The live web dashboard. ``True`` enables it with the default
+            settings; a :class:`DashboardConfig` enables it with those settings.
+            ``False`` (default) leaves it off.
         notify: Called once, with a :class:`Notice`, when a run that
             :meth:`train` started is over — however it ended: finished, stopped
             early, failed, or interrupted. (A call that finds the run already
@@ -250,17 +250,20 @@ class BaseTrainer(abc.ABC):
         run_snapshot_dir: Path | str | None = None,
         run_snapshot_exclude: list[str] | None = None,
         resume: bool = True,
-        save_interval: int | None = None,
+        save_every: int | None = None,
         record_step_metrics: bool = False,
         step_metric_names: list[str] | None = None,
-        pbar_metric_names: list[str] | None = None,
-        use_progress_bar: bool = True,
-        debug_mode: bool = False,
+        progress_bar: bool = True,
+        progress_bar_metrics: list[str] | None = None,
+        debug: bool = False,
         logger: TrainerLogger | None = None,
-        use_dashboard: bool = False,
-        dashboard_config: DashboardConfig | None = None,
+        dashboard: bool | DashboardConfig = False,
         notify: Callable[[Notice], None] | None = None,
     ) -> None:
+        # Checked before anything below opens a file or touches global state.
+        if not isinstance(dashboard, (bool, DashboardConfig)):
+            raise TypeError(f"dashboard must be a bool or a DashboardConfig; got {dashboard!r}")
+
         # ── Training / optimization ───────────────────────────────────────────
         self.num_epochs = num_epochs
         self.batch_size = batch_size
@@ -297,16 +300,16 @@ class BaseTrainer(abc.ABC):
         self.run_snapshot_dir = Path(run_snapshot_dir) if run_snapshot_dir else None
         self.run_snapshot_exclude = run_snapshot_exclude
         self.resume = resume
-        self.save_interval = save_interval
+        self.save_every = save_every
 
         # ── Metric recording ──────────────────────────────────────────────────
         self.record_step_metrics = record_step_metrics
         self.step_metric_names = step_metric_names
-        self.pbar_metric_names = pbar_metric_names
 
         # ── Display / logging ─────────────────────────────────────────────────
-        self.use_progress_bar = use_progress_bar
-        self.debug_mode = debug_mode
+        self.progress_bar = progress_bar
+        self.progress_bar_metrics = progress_bar_metrics
+        self.debug = debug
         self.logger = logger or self._create_default_logger()
         if notify is not None and not callable(notify):
             raise TypeError(f"notify must be a function taking the Notice; got {notify!r}")
@@ -324,7 +327,7 @@ class BaseTrainer(abc.ABC):
         self._current_epoch: int = 0
         # The pass currently running, or None between passes (see ``_running``).
         self._current_phase: Phase | None = None
-        self._best_metric: float = self._worst_metric()
+        self._best_value: float = self._worst_value()
         self._best_epoch: int | None = None
         self._epochs_no_improve: int = 0
 
@@ -386,15 +389,15 @@ class BaseTrainer(abc.ABC):
         # ``device=`` to retarget).
         self._config["device"] = str(self.device)
 
-        dashboard_config = dashboard_config or DashboardConfig()
+        dash_config = dashboard if isinstance(dashboard, DashboardConfig) else DashboardConfig()
         self._dashboard: Dashboard | None = (
-            Dashboard(dashboard_config, self.run_dir) if use_dashboard else None
+            Dashboard(dash_config, self.run_dir) if dashboard is not False else None
         )
         # Tracked even when the dashboard is disabled, so a fresh run can delete a
         # previous run's dashboard files (see ``clear_artifacts``).
         self._dashboard_files: tuple[Path, ...] = (
-            self.run_dir / dashboard_config.filename,
-            self.run_dir / dashboard_config.data_filename,
+            self.run_dir / dash_config.filename,
+            self.run_dir / dash_config.data_filename,
         )
 
     # ── Abstract Methods ──────────────────────────────────────────────────────
@@ -730,8 +733,8 @@ class BaseTrainer(abc.ABC):
         # mid-epoch save would persist an incomplete state, so recovery is left
         # to the hook (which is a no-op by default).
         try:
-            for epoch, max_epoch in self.epoch_iterator():
-                self.print(f"\n── Epoch {epoch} / {max_epoch}\n")
+            for epoch, _ in self.epoch_iterator():
+                self.print(f"\n── Epoch {epoch} / {num_epochs}\n")
                 self.on_epoch_start(epoch)
 
                 # This epoch's results only. The monitor is read from here rather
@@ -789,6 +792,7 @@ class BaseTrainer(abc.ABC):
     def test(
         self,
         phase: Phase | DataLoader,
+        *,
         use_best: bool = False,
     ) -> dict[str, float]:
         """
@@ -846,6 +850,7 @@ class BaseTrainer(abc.ABC):
     def execute_phase(
         self,
         phase: Phase,
+        *,
         epoch: int | None = None,
         print_metrics: bool = False,
     ) -> dict[str, float]:
@@ -874,6 +879,7 @@ class BaseTrainer(abc.ABC):
         self,
         batch: Any,
         phase: Phase,
+        *,
         step: int | None = None,
         print_metrics: bool = False,
     ) -> dict[str, float]:
@@ -1078,7 +1084,7 @@ class BaseTrainer(abc.ABC):
     def _reset_progress(self) -> None:
         """Reset the epoch counter, best-metric tracking, and early-stopping counters."""
         self._current_epoch = 0
-        self._best_metric = self._worst_metric()
+        self._best_value = self._worst_value()
         self._best_epoch = None
         self._epochs_no_improve = 0
 
@@ -1102,6 +1108,7 @@ class BaseTrainer(abc.ABC):
     def set_models(
         self,
         models: dict[str, nn.Module],
+        *,
         overwrite: bool = True,
         set_attr: bool = False,
         compile: bool = False,
@@ -1122,6 +1129,7 @@ class BaseTrainer(abc.ABC):
         self,
         name: str,
         model: nn.Module,
+        *,
         overwrite: bool = True,
         set_attr: bool = False,
         compile: bool = False,
@@ -1155,6 +1163,7 @@ class BaseTrainer(abc.ABC):
     def set_optimizer(
         self,
         optimizer: Optimizer | Callable[..., Optimizer],
+        *,
         targets: ModuleSpec | None = None,
         exclude_targets: ModuleSpec | None = None,
         **kwargs: Any,
@@ -1214,7 +1223,7 @@ class BaseTrainer(abc.ABC):
                 for name, lr in self.learning_rate.items()
             ]
         else:
-            params = self.get_trainable_params(targets, exclude_targets)
+            params = self.get_trainable_params(targets, exclude_targets=exclude_targets)
             if self.learning_rate is not None:
                 defaults["lr"] = self.learning_rate
         self._optimizer = optimizer(params, **(defaults | kwargs))
@@ -1278,6 +1287,7 @@ class BaseTrainer(abc.ABC):
     def get_trainable_params(
         self,
         targets: ModuleSpec | None = None,
+        *,
         exclude_targets: ModuleSpec | None = None,
     ) -> list[nn.Parameter]:
         """
@@ -1316,6 +1326,7 @@ class BaseTrainer(abc.ABC):
 
     def save_artifacts(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> None:
@@ -1364,7 +1375,7 @@ class BaseTrainer(abc.ABC):
                 best_path, checkpoint, f"🏆 Best checkpoint saved: {best_path.name}", source=source,
             )
 
-        if self.save_interval and self._current_epoch % self.save_interval == 0:
+        if self.save_every and self._current_epoch % self.save_every == 0:
             epoch_path = self.get_checkpoint_path(f"epoch_{self._current_epoch}")
             self._write_checkpoint(
                 epoch_path, checkpoint,
@@ -1406,7 +1417,7 @@ class BaseTrainer(abc.ABC):
         """
         path = Path(path)
         if not path.exists():
-            self.print(f"Checkpoint not found, backup skipped: {path.name}", level="warn")
+            self.print(f"Checkpoint not found, backup skipped: {path.name}", level="warning")
             return
         backup_path = path.with_name(path.name + ".bak")
         copy_file(path, backup_path)
@@ -1416,6 +1427,7 @@ class BaseTrainer(abc.ABC):
     def load_checkpoint(
         self,
         path: Path | str,
+        *,
         strict: bool = False,
         key_map: dict[str, str] | None = None,
     ) -> None:
@@ -1433,6 +1445,7 @@ class BaseTrainer(abc.ABC):
     def load_weights(
         self,
         path: Path | str,
+        *,
         strict: bool = False,
         key_map: dict[str, str] | None = None,
     ) -> None:
@@ -1592,6 +1605,7 @@ class BaseTrainer(abc.ABC):
 
     def get_epoch_metrics(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> MetricTable:
@@ -1605,10 +1619,11 @@ class BaseTrainer(abc.ABC):
         Returns:
             Filtered metric table.
         """
-        return self._metrics.epoch_table(metric_names, phase_names)
+        return self._metrics.epoch_table(metric_names=metric_names, phase_names=phase_names)
 
     def get_step_metrics(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> MetricTable:
@@ -1622,7 +1637,7 @@ class BaseTrainer(abc.ABC):
         Returns:
             Filtered metric table.
         """
-        return self._metrics.step_table(metric_names, phase_names)
+        return self._metrics.step_table(metric_names=metric_names, phase_names=phase_names)
 
     def clear_metrics(self) -> None:
         """Clear all recorded epoch and step metrics."""
@@ -1632,6 +1647,7 @@ class BaseTrainer(abc.ABC):
 
     def save_epoch_metric_plots(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> None:
@@ -1642,11 +1658,14 @@ class BaseTrainer(abc.ABC):
             metric_names: Metrics to plot. ``None`` plots all.
             phase_names: Phase names to include. ``None`` includes all.
         """
-        self._metrics.save_epoch_plots(self.get_metric_plot_path, metric_names, phase_names)
+        self._metrics.save_epoch_plots(
+            self.get_metric_plot_path, metric_names=metric_names, phase_names=phase_names,
+        )
         self.print("📈 Epoch-level metric curves saved.")
 
     def save_step_metric_plots(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> None:
@@ -1659,12 +1678,14 @@ class BaseTrainer(abc.ABC):
         """
         # The plot's own name carries the same "step" the file's does.
         self._metrics.save_step_plots(
-            partial(self.get_metric_plot_path, prefix="step"), metric_names, phase_names,
+            partial(self.get_metric_plot_path, prefix="step"),
+            metric_names=metric_names, phase_names=phase_names,
         )
         self.print("📈 Step-level metric curves saved.")
 
     def export_epoch_metrics(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> Path:
@@ -1679,13 +1700,15 @@ class BaseTrainer(abc.ABC):
             Path to the written JSON file.
         """
         path = self._metrics.export_epoch(
-            self.get_epoch_metrics_path(), metric_names, phase_names, print_fn=self._warn,
+            self.get_epoch_metrics_path(),
+            metric_names=metric_names, phase_names=phase_names, print_fn=self._warn,
         )
         self.print(f"📄 Epoch-level metrics exported: {path.name}")
         return path
 
     def export_step_metrics(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> Path:
@@ -1700,7 +1723,8 @@ class BaseTrainer(abc.ABC):
             Path to the written JSON file.
         """
         path = self._metrics.export_step(
-            self.get_step_metrics_path(), metric_names, phase_names, print_fn=self._warn,
+            self.get_step_metrics_path(),
+            metric_names=metric_names, phase_names=phase_names, print_fn=self._warn,
         )
         self.print(f"📄 Step-level metrics exported: {path.name}")
         return path
@@ -1810,9 +1834,9 @@ class BaseTrainer(abc.ABC):
         self._report.status(
             completed_epochs=self._current_epoch,
             monitor=f"{self.monitor_phase} {self.monitor}",
-            best_value=self._best_metric,
+            best_value=self._best_value,
             best_epoch=self._best_epoch,
-            stagnant_epochs=self._epochs_no_improve,
+            epochs_no_improve=self._epochs_no_improve,
             latest=self._metrics.latest(),
         )
 
@@ -1829,6 +1853,7 @@ class BaseTrainer(abc.ABC):
     def print_dict_tree(
         self,
         tree: dict[str, Any],
+        *,
         header: str | None = None,
         max_depth: int | None = None,
     ) -> None:
@@ -1842,7 +1867,7 @@ class BaseTrainer(abc.ABC):
         """
         self._report.tree(tree, header=header, max_depth=max_depth)
 
-    def print(self, msg: str | None = None, level: LogLevel = "info", *, indent: int = 0) -> None:
+    def print(self, msg: str | None = None, *, level: LogLevel = "info", indent: int = 0) -> None:
         """Forward a message to the logger."""
         self.logger.log(msg, level=level, indent=indent)
 
@@ -1862,7 +1887,7 @@ class BaseTrainer(abc.ABC):
 
     # ── Snapshot ──────────────────────────────────────────────────────────────
 
-    def snapshot_run(self, exclude: list[str] | None = None) -> None:
+    def snapshot_run(self, *, exclude: list[str] | None = None) -> None:
         """
         Mirror ``run_dir`` into ``run_snapshot_dir``.
 
@@ -1910,27 +1935,27 @@ class BaseTrainer(abc.ABC):
         is the reporting, which is the trainer's job.
         """
         if not torch.cuda.is_available():
-            self.print("CUDA not available. Skipping GPU temperature check.", level="warn")
+            self.print("CUDA not available. Skipping GPU temperature check.", level="warning")
             return
 
         try:
             temp = gpu_temperature(self._cuda_index)
         except FileNotFoundError:
-            self.print("'nvidia-smi' not found. Skipping GPU temperature check.", level="warn")
+            self.print("'nvidia-smi' not found. Skipping GPU temperature check.", level="warning")
             return
         except subprocess.CalledProcessError as e:
-            self.print(f"'nvidia-smi' command failed: {e}", level="warn")
+            self.print(f"'nvidia-smi' command failed: {e}", level="warning")
             return
         except Exception as e:
-            self.print(f"Failed to get GPU temperature: {e}", level="warn")
+            self.print(f"Failed to get GPU temperature: {e}", level="warning")
             return
 
         if temp is None:
-            self.print("GPU temperature info unavailable or invalid.", level="warn")
+            self.print("GPU temperature info unavailable or invalid.", level="warning")
             return
         self.print(f"🌡️  GPU Temperature: {temp} °C")
         if temp > self._GPU_TEMP_WARN_C:
-            self.print("GPU temperature is high! Consider cooling down.", level="warn")
+            self.print("GPU temperature is high! Consider cooling down.", level="warning")
 
     @staticmethod
     def empty_cuda_cache() -> None:
@@ -1965,14 +1990,14 @@ class BaseTrainer(abc.ABC):
             self._cycle_weight = 0.0
         pbar: tqdm | None = (
             tqdm(phase.loader, desc=f"{phase.name.capitalize()} Epoch", leave=self._KEEP_PROGRESS_BAR)
-            if self.use_progress_bar else None
+            if self.progress_bar else None
         )
         accumulated: dict[str, float] = {}
         total_weight = 0
-        max_step = self._loader_len(phase.loader)  # 0 for length-less IterableDataset loaders
+        num_steps = self._loader_len(phase.loader)  # 0 for length-less IterableDataset loaders
         for step, batch in enumerate(pbar or phase.loader, 1):
             weight = self.get_batch_weight(batch)
-            metrics = self._execute_step(batch, phase, step=step, max_step=max_step, weight=weight)
+            metrics = self._execute_step(batch, phase, step=step, num_steps=num_steps, weight=weight)
             self._metrics.accumulate(accumulated, metrics, weight)
             total_weight += weight
             if pbar is not None:
@@ -1985,7 +2010,7 @@ class BaseTrainer(abc.ABC):
         batch: Any,
         phase: Phase,
         step: int | None = None,
-        max_step: int = 0,
+        num_steps: int = 0,
         weight: float | None = None,
     ) -> dict[str, float]:
         # Marked here as well as in ``_execute_phase``: a step is a pass too, and
@@ -1995,7 +2020,7 @@ class BaseTrainer(abc.ABC):
             self.on_step_start(phase, step, batch)
             # A training step fires the optimizer update only on the step that closes
             # an accumulation cycle (every step when accumulation_steps == 1).
-            apply_update = phase.training and self._is_accumulation_boundary(step or 0, max_step)
+            apply_update = phase.training and self._is_accumulation_boundary(step or 0, num_steps)
             # The per-batch weight drives gradient-accumulation normalization. The
             # epoch loop already computes it (for metric averaging) and passes it in;
             # the standalone ``execute_step`` path computes it here on demand.
@@ -2005,10 +2030,10 @@ class BaseTrainer(abc.ABC):
             # Throttle intermediate steps, but always write the final step of a phase,
             # so the dashboard's epoch bar reaches the phase's end before the phase resets.
             self._dash_update(
-                step=step or 0, max_step=max_step, step_metrics=metrics, phase=phase,
-                throttle=max_step <= 0 or step != max_step,
+                step=step or 0, num_steps=num_steps, step_metrics=metrics, phase=phase,
+                throttle=num_steps <= 0 or step != num_steps,
             )
-            if self.record_step_metrics and phase.records_steps:
+            if self.record_step_metrics and phase._records_steps:
                 self._record_step_metrics(metrics, phase.name)
             self.on_step_end(phase, step, batch, metrics)
         return metrics
@@ -2068,17 +2093,17 @@ class BaseTrainer(abc.ABC):
 
     # ── Internal: Optimizer / Scheduler ───────────────────────────────────────
 
-    def _is_accumulation_boundary(self, step: int, max_step: int) -> bool:
+    def _is_accumulation_boundary(self, step: int, num_steps: int) -> bool:
         """Whether the 1-based ``step`` ends a gradient-accumulation cycle and
         should trigger an optimizer update.
 
         Every ``accumulation_steps``-th step is a boundary, as is the final step
-        of a known-length epoch (``max_step``) — so a short tail cycle is flushed
-        rather than dropped. Length-unknown loaders (``max_step == 0``) cannot
+        of a known-length epoch (``num_steps``) — so a short tail cycle is flushed
+        rather than dropped. Length-unknown loaders (``num_steps == 0``) cannot
         detect their last step, so their tail is discarded by the next epoch's
         opening ``zero_grad``.
         """
-        return step % self.accumulation_steps == 0 or (max_step > 0 and step == max_step)
+        return step % self.accumulation_steps == 0 or (num_steps > 0 and step == num_steps)
 
     def _optimizer_step(
         self, loss: torch.Tensor, weight: float, *, apply_update: bool = True,
@@ -2191,7 +2216,7 @@ class BaseTrainer(abc.ABC):
             )
         return accumulation_steps
 
-    def _worst_metric(self) -> float:
+    def _worst_value(self) -> float:
         """The sentinel best-so-far value: any real metric beats it."""
         return float("-inf") if self.monitor_mode == "max" else float("inf")
 
@@ -2201,14 +2226,14 @@ class BaseTrainer(abc.ABC):
     def _update_early_stopping(self, monitor_value: float | None) -> None:
         if monitor_value is None:
             return
-        if self._is_improvement(monitor_value, self._best_metric):
-            self._best_metric = monitor_value
+        if self._is_improvement(monitor_value, self._best_value):
+            self._best_value = monitor_value
             self._best_epoch = self._current_epoch
             self._epochs_no_improve = 0
         else:
             self._epochs_no_improve += 1
             n = self._epochs_no_improve
-            self.print(f"No improvement for {n} {'epoch' if n == 1 else 'epochs'}.", level="warn")
+            self.print(f"No improvement for {n} {'epoch' if n == 1 else 'epochs'}.", level="warning")
 
     def _set_training_mode(self, training: bool) -> None:
         self._models.set_training_mode(training)
@@ -2252,7 +2277,7 @@ class BaseTrainer(abc.ABC):
                 f"Phase {phase.name!r} already ran in this run as a different phase; its "
                 "metrics append to the same series. Rename one of them if they measure "
                 "different things.",
-                level="warn",
+                level="warning",
             )
         self._phase_bindings[phase.name] = phase
 
@@ -2275,7 +2300,7 @@ class BaseTrainer(abc.ABC):
             self.print(
                 "No phase has training=True, so no gradient update will ever run. Pass "
                 "training=True to the phase that should learn.",
-                level="warn",
+                level="warning",
             )
         if self.patience is None:
             return
@@ -2286,14 +2311,14 @@ class BaseTrainer(abc.ABC):
                 f"'{self.monitor_phase}' — it can never trigger without the "
                 f"'{self.monitor}' metric from that phase. Rename the phase, or point "
                 "monitor_phase at one in the schedule.",
-                level="warn",
+                level="warning",
             )
         elif monitored.every > 1:
             self.print(
                 f"The monitored phase '{self.monitor_phase}' runs only every "
                 f"{monitored.every} epochs, so early stopping advances only on those "
                 "epochs — patience counts them, not raw epochs.",
-                level="warn",
+                level="warning",
             )
 
     def _phase_specs(self, phases: tuple[Phase, ...]) -> list[PhaseSpec]:
@@ -2330,7 +2355,7 @@ class BaseTrainer(abc.ABC):
             scaler=self._scaler.state_dict(),
             training_state={
                 "current_epoch":     self._current_epoch,
-                "best_metric":       self._best_metric,
+                "best_value":        self._best_value,
                 "best_epoch":        self._best_epoch,
                 "epochs_no_improve": self._epochs_no_improve,
             },
@@ -2364,7 +2389,7 @@ class BaseTrainer(abc.ABC):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 copy_file(source, path)
         except Exception as e:
-            self.print(f"Failed to save {path.name}: {e}", level="warn")
+            self.print(f"Failed to save {path.name}: {e}", level="warning")
             return False
         self.print(success_msg)
         return True
@@ -2419,7 +2444,7 @@ class BaseTrainer(abc.ABC):
             # so older checkpoints restore through the canonical fields here.
             ts = ckpt.training_state
             self._current_epoch     = ts.get("current_epoch",     self._current_epoch)
-            self._best_metric       = ts.get("best_metric",       self._best_metric)
+            self._best_value        = ts.get("best_value",        self._best_value)
             self._best_epoch        = ts.get("best_epoch",        self._best_epoch)
             self._epochs_no_improve = ts.get("epochs_no_improve", self._epochs_no_improve)
             loaded["training_state"] = "restored"
@@ -2439,9 +2464,9 @@ class BaseTrainer(abc.ABC):
         try:
             return Checkpoint.load(path, map_location=self.device)
         except FileNotFoundError:
-            self.print(f"Checkpoint not found: {path}", level="warn")
+            self.print(f"Checkpoint not found: {path}", level="warning")
         except Exception as e:
-            self.print(f"Failed to load checkpoint '{path}': {e}", level="warn")
+            self.print(f"Failed to load checkpoint '{path}': {e}", level="warning")
         self.print()
         return None
 
@@ -2456,7 +2481,7 @@ class BaseTrainer(abc.ABC):
         if state_dict is None:
             return None
         if model is None:
-            self.print(f"{name}: not registered — skipped", level="warn", indent=2)
+            self.print(f"{name}: not registered — skipped", level="warning", indent=2)
             return None
         if key_map:
             # ``replace_dict_keys`` rebuilds any shape, so it can only promise
@@ -2472,7 +2497,7 @@ class BaseTrainer(abc.ABC):
                     parts.append(f"unexpected: {unexpected}")
             return ", ".join(parts)
         except Exception as e:
-            self.print(f"{name}: failed to load ({e})", level="warn", indent=2)
+            self.print(f"{name}: failed to load ({e})", level="warning", indent=2)
             return f"failed ({e})"
 
     def _load_state_dict(
@@ -2487,7 +2512,7 @@ class BaseTrainer(abc.ABC):
             obj.load_state_dict(state_dict)
             return "state loaded"
         except Exception as e:
-            self.print(f"{name}: failed to load ({e})", level="warn", indent=2)
+            self.print(f"{name}: failed to load ({e})", level="warning", indent=2)
             return f"failed ({e})"
 
     # ── Internal: Metrics ─────────────────────────────────────────────────────
@@ -2559,7 +2584,7 @@ class BaseTrainer(abc.ABC):
         took = str(now - started).split(".")[0]
         run, done = self.run_dir.name, self._current_epoch
         best = (
-            f"best {self.monitor_phase} {self.monitor} {self._best_metric:.4f} at epoch {self._best_epoch}"
+            f"best {self.monitor_phase} {self.monitor} {self._best_value:.4f} at epoch {self._best_epoch}"
             if self._best_epoch is not None else ""
         )
         at = f"at epoch {done} of {num_epochs}" if done else "before the first epoch"
@@ -2629,13 +2654,13 @@ class BaseTrainer(abc.ABC):
     def _warn(self, msg: str) -> None:
         """A :data:`~train4all.Printer` that warns — what a collaborator is handed
         when it has something to report but no say in how loudly."""
-        self.print(msg, level="warn")
+        self.print(msg, level="warning")
 
     def _update_pbar(self, pbar: tqdm, metrics: dict[str, float]) -> None:
         display = {
             k: f"{v:.4f}"
             for k, v in metrics.items()
-            if self.pbar_metric_names and k in self.pbar_metric_names
+            if self.progress_bar_metrics and k in self.progress_bar_metrics
         }
         if self.device.type == "cuda":
             used, total, _ = self._gpu.memory_mib()
@@ -2647,7 +2672,7 @@ class BaseTrainer(abc.ABC):
             f"trainer_{id(self)}",
             log_path=self.run_dir / self._LOG_FILENAME,
             verbose=True,
-            debug_mode=self.debug_mode,
+            debug=self.debug,
             # Append across a resume so the log is continuous; start a fresh log
             # for a fresh run (resume=False), matching the cleared artifacts.
             file_mode="a" if self.resume else "w",
@@ -2677,7 +2702,7 @@ class BaseTrainer(abc.ABC):
         self,
         *,
         step: int = 0,
-        max_step: int = 0,
+        num_steps: int = 0,
         step_metrics: dict[str, float] | None = None,
         phase: Phase | None = None,
         throttle: bool = False,
@@ -2689,7 +2714,7 @@ class BaseTrainer(abc.ABC):
             # Skipped, not forgotten: a run that dies before the next write is shown
             # at this step, rather than wherever the last write happened to fall.
             self._dash_skipped = {
-                "step": step, "max_step": max_step, "step_metrics": step_metrics, "phase": phase,
+                "step": step, "num_steps": num_steps, "step_metrics": step_metrics, "phase": phase,
             }
             return
         self._last_dash_write = now
@@ -2706,12 +2731,12 @@ class BaseTrainer(abc.ABC):
             self._current_epoch,
             self._require_num_epochs(),
             self._metrics.epoch,
-            self._best_metric,
+            self._best_value,
             self._best_epoch,
             epochs_no_improve=self._epochs_no_improve,
             is_gradient_phase=phase.training if phase else False,
             step=step,
-            max_step=max_step,
+            num_steps=num_steps,
             step_metrics=step_metrics,
             phase_name=phase.name if phase else "",
             learning_rate=lr,
@@ -2740,7 +2765,7 @@ class BaseTrainer(abc.ABC):
                 self._current_epoch,
                 self._require_num_epochs(),
                 self._metrics.epoch,
-                self._best_metric,
+                self._best_value,
                 self._best_epoch,
                 epochs_no_improve=self._epochs_no_improve,
                 error=error,
@@ -2819,7 +2844,7 @@ class BaseTrainer(abc.ABC):
             self.print(
                 f"amp={amp!r} was requested but device is '{self.device.type}'; "
                 "training in full precision (AMP only applies to CUDA).",
-                level="warn",
+                level="warning",
             )
 
         # A GradScaler matters only for fp16; bf16 and full precision use a
@@ -2844,7 +2869,7 @@ class BaseTrainer(abc.ABC):
                 self.print(
                     f"tf32={tf32!r} was requested but device is '{self.device.type}'; "
                     "ignored (TF32 only applies to CUDA).",
-                    level="warn",
+                    level="warning",
                 )
             return
 
@@ -2854,7 +2879,7 @@ class BaseTrainer(abc.ABC):
             self.print(
                 "tf32 is enabled alongside a fixed seed; runs are only approximately "
                 "reproducible, since TF32 rounds fp32 matmul inputs to a 10-bit mantissa.",
-                level="warn",
+                level="warning",
             )
         torch.backends.cuda.matmul.allow_tf32 = enabled
         torch.backends.cudnn.allow_tf32 = enabled

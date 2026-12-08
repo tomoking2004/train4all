@@ -20,7 +20,7 @@ def test_train_mirrors_the_run_after_every_epoch(tmp_path):
     run, mirror = tmp_path / "run", tmp_path / "mirror"
     trainer = TinyTrainer(
         num_epochs=2, learning_rate=0.1, run_dir=run,
-        run_snapshot_dir=mirror, use_progress_bar=False,
+        run_snapshot_dir=mirror, progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
 
@@ -35,7 +35,7 @@ def test_the_mirror_keeps_up_with_the_latest_epoch(tmp_path):
     run, mirror = tmp_path / "run", tmp_path / "mirror"
     trainer = TinyTrainer(
         num_epochs=3, learning_rate=0.1, run_dir=run,
-        run_snapshot_dir=mirror, use_progress_bar=False,
+        run_snapshot_dir=mirror, progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
 
@@ -46,7 +46,7 @@ def test_the_mirror_keeps_up_with_the_latest_epoch(tmp_path):
 
 def test_no_snapshot_dir_means_no_mirror(tmp_path):
     trainer = TinyTrainer(
-        num_epochs=1, learning_rate=0.1, run_dir=tmp_path / "run", use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=tmp_path / "run", progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
     assert list(tmp_path.iterdir()) == [tmp_path / "run"]
@@ -55,7 +55,7 @@ def test_no_snapshot_dir_means_no_mirror(tmp_path):
 def test_exclude_leaves_the_heavy_parts_behind(tmp_path):
     run, mirror = tmp_path / "run", tmp_path / "mirror"
     trainer = TinyTrainer(
-        num_epochs=1, learning_rate=0.1, run_dir=run, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run, progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
 
@@ -75,7 +75,7 @@ def test_the_configured_exclude_shapes_every_epochs_mirror(tmp_path):
     trainer = TinyTrainer(
         num_epochs=2, learning_rate=0.1, run_dir=run,
         run_snapshot_dir=mirror, run_snapshot_exclude=["checkpoints"],
-        use_progress_bar=False,
+        progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
 
@@ -89,7 +89,7 @@ def test_a_call_overrides_the_configured_exclude(tmp_path):
     trainer = TinyTrainer(
         num_epochs=1, learning_rate=0.1, run_dir=run,
         run_snapshot_dir=mirror, run_snapshot_exclude=["checkpoints"],
-        use_progress_bar=False,
+        progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
     assert not (mirror / "checkpoints").exists()
@@ -107,7 +107,7 @@ def test_a_mirror_inside_the_run_is_rejected(tmp_path):
     trainer = TinyTrainer(
         num_epochs=1, learning_rate=0.1, run_dir=run,
         run_snapshot_dir=run / "mirror",           # inside run_dir
-        use_progress_bar=False,
+        progress_bar=False,
     )
     with pytest.raises(ValueError, match="inside the source"):
         trainer.train(Phase("train", make_loader(8), training=True))

@@ -56,7 +56,7 @@ def main() -> None:
         dash.update(
             scene.HERO_EPOCH, scene.EPOCHS, table, bm, be,
             epochs_no_improve=ni, is_gradient_phase=True,
-            step=step, max_step=scene.TRAIN_STEPS, step_metrics=step_metrics,
+            step=step, num_steps=scene.TRAIN_STEPS, step_metrics=step_metrics,
             phase_name="train", learning_rate=scene.lr(scene.HERO_EPOCH), gpu_mem=scene.GPU_MEM,
         )
         time.sleep(scene.WRITE_S)

@@ -33,7 +33,7 @@ def test_epoch_metrics_are_sample_weighted(tmp_path):
     loader = DataLoader(TensorDataset(x, y), batch_size=5, shuffle=False)   # -> 5, then 3
 
     trainer = ConstantMetric(
-        num_epochs=1, learning_rate=0.1, run_dir=tmp_path, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=tmp_path, progress_bar=False,
     )
     trainer.train(Phase("train", loader, training=True))
 
@@ -52,7 +52,7 @@ def test_get_batch_weight_drives_the_average(tmp_path):
     loader = DataLoader(TensorDataset(x, y), batch_size=5, shuffle=False)
 
     trainer = TokenWeighted(
-        num_epochs=1, learning_rate=0.1, run_dir=tmp_path, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=tmp_path, progress_bar=False,
     )
     trainer.train(Phase("train", loader, training=True))
     # A constant scale factor cancels in Σ(m·w)/Σw, so the answer is unchanged.
@@ -62,7 +62,7 @@ def test_get_batch_weight_drives_the_average(tmp_path):
 def test_step_metrics_follow_the_phase_and_the_master_switch(tmp_path):
     trainer = TinyTrainer(
         num_epochs=1, learning_rate=0.1, run_dir=tmp_path,
-        record_step_metrics=True, use_progress_bar=False,
+        record_step_metrics=True, progress_bar=False,
     )
     trainer.train(
         Phase("train", make_loader(8), training=True),
@@ -108,7 +108,7 @@ def test_a_metric_function_can_neither_redefine_nor_displace_the_loss(run_dir):
             return {"probe": 1.0, "loss": -1.0}   # not the trainer's loss, and not first
 
     trainer = ClaimsTheLoss(
-        num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
     )
     metrics = trainer.execute_phase(Phase("train", make_loader(8), training=True))
     assert list(metrics) == ["loss", "probe"]

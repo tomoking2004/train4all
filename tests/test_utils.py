@@ -86,8 +86,8 @@ def test_the_logger_writes_to_console_and_file(tmp_path, capsys):
     path = tmp_path / "log.txt"
     logger = UnifiedLogger("t4a-test", log_path=path, verbose=True)
     logger.log("hello")
-    logger.log("shh", level="debug")             # debug_mode is off — dropped
-    logger.log("careful", level="warn")
+    logger.log("shh", level="debug")             # debug is off — dropped
+    logger.log("careful", level="warning")
 
     out = capsys.readouterr().out
     assert "hello" in out and "careful" in out and "shh" not in out

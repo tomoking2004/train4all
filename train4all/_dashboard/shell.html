@@ -402,15 +402,15 @@ document.addEventListener('DOMContentLoaded', function () {
      counts down the run's remaining training steps. Evaluation phases hold both
      readings rather than diluting them with their own (faster, unrepresentative)
      steps — which is why the training phase's step budget is remembered here
-     instead of read from the live phase's max_step. */
+     instead of read from the live phase's num_steps. */
   const spd = { ema: 0, lastStep: -1, lastT: 0, gradMax: 0 };
   function updateSpeed(d, grad) { if (d.status !== 'training' || !grad || !d.current_step) return;
-    if (d.max_step) spd.gradMax = d.max_step;   /* a length-less phase has a rate, but no budget to count down */
-    const g = (Math.max(d.current_epoch, 1) - 1) * (d.max_step || 0) + d.current_step, now = performance.now();
+    if (d.num_steps) spd.gradMax = d.num_steps;   /* a length-less phase has a rate, but no budget to count down */
+    const g = (Math.max(d.current_epoch, 1) - 1) * (d.num_steps || 0) + d.current_step, now = performance.now();
     if (spd.lastStep >= 0 && g > spd.lastStep && spd.lastT) { const dt = (now - spd.lastT) / 1000; if (dt > 0.05) { const r = (g - spd.lastStep) / dt; spd.ema = spd.ema ? lerp(spd.ema, r, 0.3) : r; } }
     spd.lastStep = g; spd.lastT = now; }
-  function etaSeconds(d) { if (!spd.ema || !spd.gradMax || !d.max_epoch || spd.lastStep < 0) return NaN;
-    return Math.max(d.max_epoch * spd.gradMax - spd.lastStep, 0) / spd.ema; }
+  function etaSeconds(d) { if (!spd.ema || !spd.gradMax || !d.num_epochs || spd.lastStep < 0) return NaN;
+    return Math.max(d.num_epochs * spd.gradMax - spd.lastStep, 0) / spd.ema; }
 
   /* ── the epoch's phase schedule ────────────────────────────
      d.phases is the run's declared schedule, in order. Everything the bars
@@ -442,7 +442,7 @@ document.addEventListener('DOMContentLoaded', function () {
     return [before / total, (before + own) / total];
   }
   function epochFraction(d) {
-    const cs = d.current_step || 0, ms = d.max_step || 0;
+    const cs = d.current_step || 0, ms = d.num_steps || 0;
     if (!d.last_phase || ms <= 0 || cs <= 0) return null;          /* no step, or no known length — the caller holds */
     const b = phaseBounds(d, d.last_phase);
     if (!b) return clamp(cs / ms, 0, 1);                           /* no schedule — the phase is the epoch */
@@ -523,10 +523,10 @@ document.addEventListener('DOMContentLoaded', function () {
       bestKey = phase + '|' + metric;
       el('best-label').innerHTML = 'Best' + keyHTML(phase) + '<span>' + esc(metric) + '</span>';
     }
-    if (d.best_metric == null) {
+    if (d.best_value == null) {
       setText('best-value', '—'); setText('best-note', 'No ' + phase + ' result yet.'); return;
     }
-    setText('best-value', fmt(d.best_metric));
+    setText('best-value', fmt(d.best_value));
     const ni = d.epochs_no_improve || 0, patience = (d.config || {}).patience;
     setText('best-note', 'Epoch ' + count(d.best_epoch) + (ni === 0 ? ', the most recent.'
       : '. No improvement for ' + count(ni) + (ni === 1 ? ' epoch' : ' epochs') + (isNum(patience) && patience > 0 ? ' (patience ' + patience + ').' : '.')));
@@ -981,13 +981,13 @@ document.addEventListener('DOMContentLoaded', function () {
        phase's true boundary when it finishes — the inter-phase flush carries no
        step info, and polling rarely catches the exact final step, so without the
        snap the epoch bar would stall just short of the boundary. */
-    const E = d.max_epoch || 0, epoch = d.current_epoch || 0;
+    const E = d.num_epochs || 0, epoch = d.current_epoch || 0;
     if (epoch !== prog.epoch) { prog.epoch = epoch; prog.epFrac = 0; prog.held = false; }   // a new epoch starts empty
     if (active) {
       const at = epochFraction(d), own = phaseBounds(d, d.last_phase);
       /* a phase of unknown length cannot be placed within its slice — it holds the slice's start */
       prog.epFrac = at != null ? at : Math.max(prog.epFrac, own ? own[0] : 0);
-      prog.lastPhase = d.last_phase; prog.lastMax = d.max_step || 0; prog.lastStep = d.current_step; prog.held = true;
+      prog.lastPhase = d.last_phase; prog.lastMax = d.num_steps || 0; prog.lastStep = d.current_step; prog.held = true;
     } else if (prog.held && !done) {                       // a phase of this epoch just finished
       const b = phaseBounds(d, prog.lastPhase);
       prog.epFrac = b ? b[1] : 1;
@@ -1000,7 +1000,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     /* headline — where the run is (left), how long is left (right) */
     const phName = active ? d.last_phase : prog.lastPhase;
-    const stepMax = active ? d.max_step || 0 : prog.lastMax;
+    const stepMax = active ? d.num_steps || 0 : prog.lastMax;
     const stepCur = active ? d.current_step : stepMax || prog.lastStep;   // between phases → the finished phase, at its end
     /* speed and time left are held through the gaps between phases, so neither
        blinks at every phase boundary */
@@ -1060,7 +1060,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (canAlert) paintNotify();   /* permission can change behind the page's back */
     if (changed && wasLive && (done || halted)) raiseNotification(
       done ? 'Training finished' : failed ? 'Training failed' : cut ? 'Training interrupted' : 'Training stopped responding',
-      (failed && d.error ? d.error.replace(/[.\s]*$/, '. ') : '') + (d.best_metric != null ? 'Best ' + (d.monitor_phase || 'val') + ' ' + String(d.monitor || 'loss').replace(/_/g, ' ') + ' ' + fmt(d.best_metric) + ' at epoch ' + d.best_epoch + '. ' : '')
+      (failed && d.error ? d.error.replace(/[.\s]*$/, '. ') : '') + (d.best_value != null ? 'Best ' + (d.monitor_phase || 'val') + ' ' + String(d.monitor || 'loss').replace(/_/g, ' ') + ' ' + fmt(d.best_value) + ' at epoch ' + d.best_epoch + '. ' : '')
         + 'Epoch ' + epoch + ' of ' + E + ' after ' + (d.elapsed || '—') + '.');
 
     drawFavicon(false);

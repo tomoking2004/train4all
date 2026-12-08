@@ -85,5 +85,5 @@ def trainer(run_dir):
         learning_rate=0.1,
         run_dir=run_dir,
         seed=0,
-        use_progress_bar=False,
+        progress_bar=False,
     )

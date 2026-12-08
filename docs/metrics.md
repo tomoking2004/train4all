@@ -55,7 +55,7 @@ store.summary()                    # the same overview, as a plain dict
 
 store.epoch["loss"]["val"]         # [0.9107, 0.7412, 0.6339, …] — the table itself, not a copy
 store.step                         # the step-level table, empty unless one was loaded
-store.epoch_table(["loss"], ["val"])   # a filtered copy; step_table() likewise
+store.epoch_table(metric_names=["loss"], phase_names=["val"])   # a filtered copy; step_table() likewise
 store.metric_names()               # sorted union of metric names across both tables
 store.latest()                     # {"loss": "train=0.3104  val=0.6339"} — what the console banner shows
 store.path                         # the file it was loaded from, or None for a live one

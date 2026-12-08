@@ -25,7 +25,7 @@ from train4all._dashboard import Dashboard, DashboardConfig
 
 @pytest.fixture
 def config():
-    return DashboardConfig(open_on_start=False, use_server=False)
+    return DashboardConfig(open_browser=False, serve=False)
 
 
 @pytest.fixture
@@ -45,8 +45,8 @@ def no_real_browser(monkeypatch):
 
 def test_the_server_serves_the_page_and_the_payload_it_polls(tmp_path):
     """Chrome and Edge refuse a `file://` page's fetch(), which is the whole reason
-    `use_server` exists — so what matters is that the JSON is actually reachable."""
-    config = DashboardConfig(open_on_start=False, use_server=True)
+    `serve` exists — so what matters is that the JSON is actually reachable."""
+    config = DashboardConfig(open_browser=False, serve=True)
     dash = Dashboard(config, tmp_path)
     dash.initialize({"num_epochs": 1})
 
@@ -69,7 +69,7 @@ def test_a_port_that_cannot_be_bound_falls_back_to_the_file_url(tmp_path, monkey
         raise OSError("address already in use")
 
     monkeypatch.setattr(http.server, "ThreadingHTTPServer", refuse)
-    dash = Dashboard(DashboardConfig(open_on_start=False, use_server=True), tmp_path)
+    dash = Dashboard(DashboardConfig(open_browser=False, serve=True), tmp_path)
 
     dash.initialize({})
 
@@ -82,7 +82,7 @@ def test_a_port_that_cannot_be_bound_falls_back_to_the_file_url(tmp_path, monkey
 def test_initialize_opens_the_browser_when_asked(tmp_path, monkeypatch):
     opened: list[str] = []
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
-    dash = Dashboard(DashboardConfig(open_on_start=True, use_server=False), tmp_path)
+    dash = Dashboard(DashboardConfig(open_browser=True, serve=False), tmp_path)
 
     dash.initialize({})
 
@@ -197,7 +197,7 @@ def test_the_keepalive_refreshes_the_timestamp_without_being_asked(tmp_path):
     timestamp. Between steps nothing calls `update()`, so this thread is the only thing
     that keeps a slow epoch from reading as a dead process.
     """
-    config = DashboardConfig(open_on_start=False, use_server=False, poll_interval_ms=20)
+    config = DashboardConfig(open_browser=False, serve=False, poll_interval_ms=20)
     dash = Dashboard(config, tmp_path)
     dash.initialize({})
     written = tmp_path / config.data_filename

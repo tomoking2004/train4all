@@ -135,6 +135,7 @@ class MetricStore:
 
     def epoch_table(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> MetricTable:
@@ -143,6 +144,7 @@ class MetricStore:
 
     def step_table(
         self,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> MetricTable:
@@ -195,26 +197,28 @@ class MetricStore:
     def export_epoch(
         self,
         path: Path | str,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
-        *,
         print_fn: Printer | None = None,
     ) -> Path:
         """Write the epoch table to *path* as JSON. A failed write is reported through
         *print_fn* and not raised, so the path is returned either way."""
-        return self._export(self.epoch_table(metric_names, phase_names), path, print_fn)
+        table = self.epoch_table(metric_names=metric_names, phase_names=phase_names)
+        return self._export(table, path, print_fn)
 
     def export_step(
         self,
         path: Path | str,
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
-        *,
         print_fn: Printer | None = None,
     ) -> Path:
         """Write the step table to *path* as JSON. A failed write is reported through
         *print_fn* and not raised, so the path is returned either way."""
-        return self._export(self.step_table(metric_names, phase_names), path, print_fn)
+        table = self.step_table(metric_names=metric_names, phase_names=phase_names)
+        return self._export(table, path, print_fn)
 
     @staticmethod
     def _export(table: MetricTable, path: Path | str, print_fn: Printer | None) -> Path:
@@ -224,6 +228,7 @@ class MetricStore:
     def save_epoch_plots(
         self,
         path_for: Callable[..., Path],
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> None:
@@ -236,7 +241,7 @@ class MetricStore:
             phase_names: Phases to include. ``None`` includes all.
         """
         self._save_plots(
-            self.epoch_table(metric_names, phase_names),
+            self.epoch_table(metric_names=metric_names, phase_names=phase_names),
             path_for=path_for,
             xlabel="epoch",
             split_phases=False,
@@ -245,6 +250,7 @@ class MetricStore:
     def save_step_plots(
         self,
         path_for: Callable[..., Path],
+        *,
         metric_names: list[str] | None = None,
         phase_names: list[str] | None = None,
     ) -> None:
@@ -261,7 +267,7 @@ class MetricStore:
             phase_names: Phases to include. ``None`` includes all.
         """
         self._save_plots(
-            self.step_table(metric_names, phase_names),
+            self.step_table(metric_names=metric_names, phase_names=phase_names),
             path_for=path_for,
             xlabel="step",
             title_prefix="step-level",

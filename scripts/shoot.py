@@ -113,7 +113,7 @@ def dashboard_frames(browser) -> None:
     done = scene.HERO_EPOCH - 1                  # completed epochs at the freeze
 
     write_ms = round(scene.WRITE_S * 1000)
-    dash = Dashboard(DashboardConfig(poll_interval_ms=write_ms, open_on_start=False), RUN_DIR)
+    dash = Dashboard(DashboardConfig(poll_interval_ms=write_ms, open_browser=False), RUN_DIR)
     dash.initialize(scene.CONFIG, env_summary=scene.ENV, model_summary=scene.MODEL,
                     phases=scene.PHASES, monitor="accuracy", monitor_phase="val")
 
@@ -138,7 +138,7 @@ def dashboard_frames(browser) -> None:
         dash.update(
             scene.HERO_EPOCH, scene.EPOCHS, table, bm, be,
             epochs_no_improve=ni, is_gradient_phase=True,
-            step=step, max_step=scene.TRAIN_STEPS, step_metrics=step_metrics,
+            step=step, num_steps=scene.TRAIN_STEPS, step_metrics=step_metrics,
             phase_name="train", learning_rate=scene.lr(scene.HERO_EPOCH), gpu_mem=scene.GPU_MEM,
         )
         page.wait_for_timeout(write_ms)          # pumps the browser: it polls, and measures

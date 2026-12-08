@@ -1,6 +1,6 @@
 """The dashboard engine — the one public component nothing else would notice breaking.
 
-`Dashboard` is exported, documented, and driven by every `use_dashboard=True` run, yet the
+`Dashboard` is exported, documented, and driven by every `dashboard=True` run, yet the
 trainer only ever reaches it through `_dash_*` wrappers that treat a dead dashboard as a
 no-op. So a renamed payload key, a placeholder left unsubstituted in the HTML shell, or a
 step window that never resets would all reach a user's browser before they reached a test.
@@ -26,7 +26,7 @@ SCHEDULE = [
 @pytest.fixture
 def config():
     """Never open a browser, never bind a port — the suite must stay hermetic."""
-    return DashboardConfig(open_on_start=False, use_server=False)
+    return DashboardConfig(open_browser=False, serve=False)
 
 
 @pytest.fixture
@@ -93,14 +93,14 @@ def test_a_run_that_fails_says_so_and_says_why(dash, config, tmp_path):
     """A run that dies with an exception must not go quiet and be declared *Offline*
     half a minute later: it had the chance to say what happened, so it says it."""
     dash.initialize({}, phases=SCHEDULE)
-    dash.update(2, 5, {"loss": {"train": [0.9]}}, 0.9, 1, step=7, max_step=10,
+    dash.update(2, 5, {"loss": {"train": [0.9]}}, 0.9, 1, step=7, num_steps=10,
                 step_metrics={"loss": 0.8}, phase_name="train")
     dash.finalize(2, 5, {"loss": {"train": [0.9]}}, 0.9, 1, error=RuntimeError("CUDA out of memory"))
     d = payload(tmp_path, config)
 
     assert d["status"] == "failed"
     assert d["error"] == "RuntimeError: CUDA out of memory"
-    assert (d["current_step"], d["max_step"], d["last_phase"]) == (7, 10, "train"), \
+    assert (d["current_step"], d["num_steps"], d["last_phase"]) == (7, 10, "train"), \
         "a run cut short is shown where it stopped, not at the end of a phase it never finished"
     assert not dash.active
 
@@ -151,7 +151,7 @@ def test_a_retry_on_the_same_dashboard_opens_clean(dash, config, tmp_path):
     """A run that failed and is tried again in the same process is a new run: the page
     must not open on the old error, the old position, or a heartbeat that stays stopped."""
     dash.initialize({}, phases=SCHEDULE)
-    dash.update(2, 5, step=7, max_step=10, step_metrics={"loss": 0.8}, phase_name="train",
+    dash.update(2, 5, step=7, num_steps=10, step_metrics={"loss": 0.8}, phase_name="train",
                 learning_rate=0.1, gpu_mem=(1.0, 8.0))
     dash.finalize(2, 5, error=RuntimeError("boom"))
 
@@ -165,7 +165,7 @@ def test_a_retry_on_the_same_dashboard_opens_clean(dash, config, tmp_path):
 
     dash.finalize(1, 5, error=RuntimeError("again"))
     d = payload(tmp_path, config)
-    assert (d["current_step"], d["max_step"], d["last_phase"]) == (0, 0, ""), (
+    assert (d["current_step"], d["num_steps"], d["last_phase"]) == (0, 0, ""), (
         "the retry never reported a step, so it has no position to inherit"
     )
 
@@ -174,12 +174,12 @@ def test_a_run_cut_short_keeps_the_step_with_its_own_phases_length(dash, config,
     """A length-less phase after a sized one: its step must not be shown against the
     other phase's length ("step 900 of 620")."""
     dash.initialize({}, phases=SCHEDULE)
-    dash.update(1, 5, step=620, max_step=620, step_metrics={"loss": 0.5}, phase_name="train")
-    dash.update(1, 5, step=900, max_step=0, step_metrics={"loss": 0.5}, phase_name="stream")
+    dash.update(1, 5, step=620, num_steps=620, step_metrics={"loss": 0.5}, phase_name="train")
+    dash.update(1, 5, step=900, num_steps=0, step_metrics={"loss": 0.5}, phase_name="stream")
     dash.finalize(1, 5, error=RuntimeError("boom"))
     d = payload(tmp_path, config)
 
-    assert (d["current_step"], d["max_step"], d["last_phase"]) == (900, 0, "stream")
+    assert (d["current_step"], d["num_steps"], d["last_phase"]) == (900, 0, "stream")
 
 
 # ── The payload ───────────────────────────────────────────────────────────────
@@ -190,18 +190,18 @@ def test_update_publishes_the_live_state(dash, config, tmp_path):
     dash.update(
         2, 5, {"loss": {"train": [0.9, 0.7]}}, 0.7, 2,
         epochs_no_improve=1, is_gradient_phase=True,
-        step=3, max_step=10, step_metrics={"loss": 0.66},
+        step=3, num_steps=10, step_metrics={"loss": 0.66},
         phase_name="train", learning_rate=1e-3, gpu_mem=(4.0, 8.0),
     )
     d = payload(tmp_path, config)
 
-    assert (d["current_epoch"], d["max_epoch"]) == (2, 5)
-    assert (d["current_step"], d["max_step"]) == (3, 10)
+    assert (d["current_epoch"], d["num_epochs"]) == (2, 5)
+    assert (d["current_step"], d["num_steps"]) == (3, 10)
     assert d["last_phase"] == "train"
     assert d["is_gradient_phase"] is True
     assert d["last_step_metrics"] == {"loss": 0.66}
     assert (d["monitor"], d["monitor_phase"]) == ("accuracy", "val")
-    assert (d["best_metric"], d["best_epoch"]) == (0.7, 2)
+    assert (d["best_value"], d["best_epoch"]) == (0.7, 2)
     assert d["epochs_no_improve"] == 1
     assert d["learning_rate"] == 1e-3
     assert (d["gpu_mem_used"], d["gpu_mem_total"]) == (4.0, 8.0)
@@ -225,7 +225,7 @@ def test_no_best_yet_is_published_as_null_not_a_sentinel(dash, config, tmp_path)
     dash.initialize({})
     dash.update(1, 3, {}, float("inf"), None)
 
-    assert payload(tmp_path, config)["best_metric"] is None
+    assert payload(tmp_path, config)["best_value"] is None
 
 
 # ── The step-loss window ──────────────────────────────────────────────────────
@@ -236,7 +236,7 @@ def test_the_window_records_true_step_numbers_not_the_sample_count(dash, config,
     step each one happened at, not how many samples have accumulated."""
     dash.initialize({}, phases=SCHEDULE)
     for step in (4, 8, 12):
-        dash.update(1, 5, step=step, max_step=20,
+        dash.update(1, 5, step=step, num_steps=20,
                     step_metrics={"loss": float(step)}, phase_name="train")
     d = payload(tmp_path, config)
 
@@ -247,9 +247,9 @@ def test_the_window_records_true_step_numbers_not_the_sample_count(dash, config,
 
 def test_the_window_resets_when_the_phase_changes(dash, config, tmp_path):
     dash.initialize({}, phases=SCHEDULE)
-    dash.update(1, 5, step=1, max_step=10, step_metrics={"loss": 0.9}, phase_name="train")
-    dash.update(1, 5, step=2, max_step=10, step_metrics={"loss": 0.8}, phase_name="train")
-    dash.update(1, 5, step=1, max_step=4, step_metrics={"loss": 0.5}, phase_name="val")
+    dash.update(1, 5, step=1, num_steps=10, step_metrics={"loss": 0.9}, phase_name="train")
+    dash.update(1, 5, step=2, num_steps=10, step_metrics={"loss": 0.8}, phase_name="train")
+    dash.update(1, 5, step=1, num_steps=4, step_metrics={"loss": 0.5}, phase_name="val")
     d = payload(tmp_path, config)
 
     assert d["step_loss"] == [0.5], "the training losses leaked into the val graph"
@@ -263,7 +263,7 @@ def test_the_window_is_bounded(dash, config, tmp_path):
     cap = payload(tmp_path, config)["step_loss_cap"]
 
     for step in range(1, cap + 21):
-        dash.update(1, 5, step=step, max_step=cap + 50,
+        dash.update(1, 5, step=step, num_steps=cap + 50,
                     step_metrics={"loss": float(step)}, phase_name="train")
     d = payload(tmp_path, config)
 
@@ -280,7 +280,7 @@ def test_a_nonfinite_metric_never_reaches_the_browser(dash, config, tmp_path):
     dash.initialize({}, phases=SCHEDULE)
     dash.update(
         1, 5, {"f1": {"train": [float("nan")]}},
-        step=1, max_step=10, phase_name="train",
+        step=1, num_steps=10, phase_name="train",
         step_metrics={"loss": 0.5, "f1": float("nan")},
     )
     d = payload(tmp_path, config)   # raises if the browser could not parse it
@@ -297,7 +297,7 @@ def test_a_nonfinite_loss_never_enters_the_step_window(dash, config, tmp_path):
     """
     dash.initialize({}, phases=SCHEDULE)
     for step, loss in enumerate([0.9, float("nan"), float("inf"), -float("inf"), 0.7], 1):
-        dash.update(1, 5, step=step, max_step=10,
+        dash.update(1, 5, step=step, num_steps=10,
                     step_metrics={"loss": loss}, phase_name="train")
     d = payload(tmp_path, config)
 
@@ -312,7 +312,7 @@ def test_heartbeat_refreshes_liveness_without_changing_the_data(dash, config, tm
     """It exists so a long synchronous pause (a big save, heavy plotting) does not read as
     *Offline* — it must move the clock and nothing else."""
     dash.initialize({}, phases=SCHEDULE)
-    dash.update(2, 5, {"loss": {"train": [0.9, 0.7]}}, 0.7, 2, step=3, max_step=10,
+    dash.update(2, 5, {"loss": {"train": [0.9, 0.7]}}, 0.7, 2, step=3, num_steps=10,
                 phase_name="train", step_metrics={"loss": 0.66})
     before = payload(tmp_path, config)
 

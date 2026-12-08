@@ -78,7 +78,7 @@ def test_load_weights_restores_the_model_but_not_the_epoch(trainer):
     trainer.save_weights(trainer.run_dir / "w.pth")
 
     fresh = TinyTrainer(num_epochs=3, learning_rate=0.1,
-                        run_dir=trainer.run_dir, use_progress_bar=False)
+                        run_dir=trainer.run_dir, progress_bar=False)
     fresh.load_weights(trainer.run_dir / "w.pth")
 
     torch.testing.assert_close(fresh.net.weight.detach(), weights)
@@ -97,15 +97,15 @@ def test_key_map_renames_state_dict_keys_on_the_fly(trainer):
     ckpt.save(trainer.run_dir / "renamed.pth")
 
     # ...and map them back on load.
-    fresh = TinyTrainer(run_dir=trainer.run_dir, use_progress_bar=False)
+    fresh = TinyTrainer(run_dir=trainer.run_dir, progress_bar=False)
     fresh.load_weights(trainer.run_dir / "renamed.pth", key_map={"old.": ""})
     torch.testing.assert_close(fresh.net.weight.detach(), weights)
 
 
-def test_save_interval_writes_periodic_checkpoints(run_dir):
+def test_save_every_writes_periodic_checkpoints(run_dir):
     trainer = TinyTrainer(
         num_epochs=4, learning_rate=0.1, run_dir=run_dir,
-        save_interval=2, use_progress_bar=False,
+        save_every=2, progress_bar=False,
     )
     trainer.train(Phase("train", make_loader(8), training=True))
 
@@ -117,7 +117,7 @@ def test_save_interval_writes_periodic_checkpoints(run_dir):
 def test_load_best_checkpoint_rewinds_but_load_best_weights_does_not(run_dir):
     trainer = TinyTrainer(
         num_epochs=4, learning_rate=0.5, run_dir=run_dir,
-        monitor="loss", monitor_phase="val", use_progress_bar=False,
+        monitor="loss", monitor_phase="val", progress_bar=False,
     )
     trainer.train(
         Phase("train", make_loader(16), training=True),
@@ -152,12 +152,12 @@ def test_epoch_iterator_advances_the_counter(trainer):
 
 def test_a_custom_loop_can_be_assembled_from_the_blocks(run_dir):
     trainer = TinyTrainer(num_epochs=2, learning_rate=0.1,
-                          run_dir=run_dir, use_progress_bar=False)
+                          run_dir=run_dir, progress_bar=False)
     trainer.prepare_run()
 
     train = Phase("train", make_loader(8), training=True)
     val = Phase("val", make_loader(8))
-    for _epoch, _max_epoch in trainer.epoch_iterator():
+    for _epoch, _num_epochs in trainer.epoch_iterator():
         trainer.execute_phase(train)
         val_metrics = trainer.execute_phase(val)
         trainer.finalize_epoch(val_metrics.get(trainer.monitor))

@@ -184,7 +184,7 @@ class Checkpoint:
 
     @property
     def training_state(self) -> dict[str, Any]:
-        """Resume state: ``current_epoch``, ``best_metric``, ``best_epoch``, and
+        """Resume state: ``current_epoch``, ``best_value``, ``best_epoch``, and
         ``epochs_no_improve``.
 
         Legacy key names (``best_val_loss`` / ``best_val_epoch`` from older files)
@@ -193,8 +193,8 @@ class Checkpoint:
         fall back to their own defaults.
         """
         state = dict(self._raw.get("training_state", {}))
-        if "best_metric" not in state and "best_val_loss" in state:
-            state["best_metric"] = state["best_val_loss"]
+        if "best_value" not in state and "best_val_loss" in state:
+            state["best_value"] = state["best_val_loss"]
         if "best_epoch" not in state and "best_val_epoch" in state:
             state["best_epoch"] = state["best_val_epoch"]
         return state

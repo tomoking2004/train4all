@@ -106,7 +106,7 @@ class Report:
         monitor: str,
         best_value: float,
         best_epoch: int | None,
-        stagnant_epochs: int,
+        epochs_no_improve: int,
         latest: dict[str, str],
     ) -> None:
         """
@@ -119,7 +119,7 @@ class Report:
             best_epoch: The epoch it was seen at, or ``None`` while nothing has
                 been monitored yet — which is what decides whether a best exists
                 to print at all, since ``best_value`` starts at a sentinel.
-            stagnant_epochs: Epochs since the last improvement.
+            epochs_no_improve: Epochs since the last improvement.
             latest: Each metric's most recent value per phase, empty when nothing
                 has been recorded.
         """
@@ -127,7 +127,7 @@ class Report:
         tree: dict[str, Any] = {
             "Completed epochs":   completed_epochs,
             f"Best {monitor}":    best,
-            "Stagnant epochs":    stagnant_epochs,
+            "Stagnant epochs":    epochs_no_improve,
             "Last epoch metrics": latest or _ABSENT,
         }
         self.tree(tree, header="📋 Status")

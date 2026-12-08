@@ -34,7 +34,7 @@ class DivergingTrainer(TinyTrainer):
 @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
 def test_nonfinite_loss_raises_with_the_model_intact(run_dir, bad_value):
     trainer = DivergingTrainer(
-        num_epochs=1, learning_rate=0.1, run_dir=run_dir, use_progress_bar=False,
+        num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False,
     )
     trainer.bad_value = bad_value
     trainer.ensure_setup()
@@ -54,7 +54,7 @@ def test_the_guard_also_holds_under_gradient_accumulation(run_dir):
     """A mid-cycle NaN must not survive to the cycle's optimizer step either."""
     trainer = DivergingTrainer(
         num_epochs=1, learning_rate=0.1, run_dir=run_dir,
-        accumulation_steps=4, use_progress_bar=False,
+        accumulation_steps=4, progress_bar=False,
     )
     trainer.ensure_setup()
     before = trainer.net.weight.detach().clone()

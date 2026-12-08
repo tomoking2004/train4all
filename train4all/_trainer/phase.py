@@ -11,7 +11,7 @@ belongs beside the field rather than with the trainer that eventually calls it.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from typing import Any
 
 from torch.utils.data import DataLoader
@@ -81,6 +81,7 @@ class Phase:
 
     name: str
     loader: DataLoader
+    _: KW_ONLY
     training: bool = False
     metric_fn: MetricFn | None = None
     every: int = 1
@@ -93,7 +94,7 @@ class Phase:
             raise ValueError(f"Phase {self.name!r}: every must be >= 1; got {self.every}")
 
     @property
-    def records_steps(self) -> bool:
+    def _records_steps(self) -> bool:
         """Whether per-step metrics are recorded for this phase (subject to the
         trainer's ``record_step_metrics`` master switch)."""
         return self.training if self.record_steps is None else self.record_steps

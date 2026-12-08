@@ -114,7 +114,7 @@ train_set, val_set = random_split(
 
 trainer = MyTrainer(
     num_epochs=5, batch_size=BATCH_SIZE, learning_rate=1e-3, seed=0,
-    run_dir="run", use_dashboard=True,
+    run_dir="run", dashboard=True,
 )
 trainer.train(
     Phase("train", make_loader(train_set, shuffle=True), training=True),

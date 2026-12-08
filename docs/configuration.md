@@ -23,15 +23,14 @@ Every parameter is optional, and all except `num_epochs` are **keyword-only**, s
 | `run_snapshot_dir` | `None` | Mirror directory for `run_dir`. When set, `train()` [snapshots](trainer.md#snapshot) the run there after every epoch. Must lie outside `run_dir`. |
 | `run_snapshot_exclude` | `None` | Top-level entries left out of every [snapshot](trainer.md#snapshot) — e.g. `["checkpoints"]` to mirror the metrics and plots alone. `None` excludes nothing. Applies to the per-epoch mirror too; `snapshot_run(exclude=...)` overrides it for a single call. |
 | `resume` | `True` | Resume from `latest.pth` at the start of training. When `False`, `prepare_run()` first clears the run's previous artifacts (`checkpoints/`, `metrics/`, `plots/`, and dashboard files) and starts a fresh log, so a fresh run never inherits stale files — `config.json` and any user files in `run_dir` are kept, and evaluation-only flows (calling `test()` without training) are unaffected. |
-| `save_interval` | `None` | Save a periodic checkpoint every N epochs. |
+| `save_every` | `None` | Save a periodic checkpoint every N epochs. |
 | `record_step_metrics` | `False` | Record per-step metrics. The master switch; each phase decides whether it takes part via `Phase.record_steps`, which defaults to the training phases. |
 | `step_metric_names` | `None` | Subset of metric names to record at the step level. `None` records all. |
-| `pbar_metric_names` | `None` | Metric names shown in the tqdm postfix. `None` hides all metrics (GPU memory still shown on CUDA). |
-| `use_progress_bar` | `True` | Show tqdm progress bars during epoch iteration. |
-| `debug_mode` | `False` | Enable debug-level logging. |
+| `progress_bar_metrics` | `None` | Metric names shown in the tqdm postfix. `None` hides all metrics (GPU memory still shown on CUDA). |
+| `progress_bar` | `True` | Show tqdm progress bars during epoch iteration. |
+| `debug` | `False` | Enable debug-level logging. |
 | `logger` | `None` | Any object satisfying the `TrainerLogger` protocol (a `log()` method); a default `UnifiedLogger` is created if `None`. |
-| `use_dashboard` | `False` | Enable the [live web dashboard](dashboard.md). |
-| `dashboard_config` | `None` | Dashboard appearance and behavior ([`DashboardConfig`](dashboard.md#dashboardconfig-parameters)). |
+| `dashboard` | `False` | `True` enables the [live web dashboard](dashboard.md); a [`DashboardConfig`](dashboard.md#dashboardconfig-parameters) enables it with those settings. Anything else raises `TypeError`. |
 | `notify` | `None` | A function called once, with a `Notice` (a `title` and a `body`), when a run that `train()` started ends — finished, stopped early, failed, or interrupted. See [Notifications](notifications.md). |
 
 ---
