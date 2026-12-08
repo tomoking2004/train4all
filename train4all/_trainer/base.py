@@ -4,7 +4,7 @@
 collaborator that owns it: the on-disk format to :class:`~train4all.Checkpoint`, what a
 run measured to :class:`~train4all.MetricStore`, the modules to ``ModelLedger``, the
 console to ``Report``, the shape of an epoch to :class:`~train4all.Phase`, and the host
-to :mod:`train4all.utils.system`. What remains here is the sequence — when a phase runs,
+to the probes in ``_utils``. What remains here is the sequence — when a phase runs,
 when gradients are applied, when a checkpoint is written — and the ``on_*`` hooks a
 subclass reaches into that sequence through.
 
@@ -39,14 +39,14 @@ from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from train4all.dashboard import Dashboard, DashboardConfig, PhaseSpec
-from train4all.trainer.checkpoint import Checkpoint
-from train4all.trainer.metrics import MetricStore
-from train4all.trainer.models import ModelLedger, ModuleSpec
-from train4all.trainer.notice import Notice
-from train4all.trainer.phase import Phase, schedule_summary
-from train4all.trainer.report import Report
-from train4all.utils import (
+from train4all._dashboard import Dashboard, DashboardConfig, PhaseSpec
+from train4all._trainer.checkpoint import Checkpoint
+from train4all._trainer.metrics import MetricStore
+from train4all._trainer.models import ModelLedger, ModuleSpec
+from train4all._trainer.notice import Notice
+from train4all._trainer.phase import Phase, schedule_summary
+from train4all._trainer.report import Report
+from train4all._utils import (
     DEFAULT_KEY_WIDTH,
     TIMESTAMP_FORMAT,
     GpuProbe,
@@ -351,7 +351,7 @@ class BaseTrainer(abc.ABC):
 
         # ── Internal: GPU-memory probe ────────────────────────────────────────
         # The probe owns its own NVML handle and smi cache, so the progress bar
-        # never pays an init/shutdown per iteration (see ``utils.system``).
+        # never pays an init/shutdown per iteration (see ``_utils.system``).
         self._gpu = GpuProbe(self._cuda_index, ttl_s=self._GPU_MEM_TTL_S)
 
         # ── Internal: AMP / TF32 (depends on the attributes set above) ────────
@@ -1732,8 +1732,8 @@ class BaseTrainer(abc.ABC):
     def get_env_summary(self) -> dict[str, Any]:
         """Return the system and runtime environment summary as a dict.
 
-        :func:`~train4all.utils.env_summary` for this run's machine, followed by
-        whatever :meth:`update_env_summary` added.
+        The host's own summary for this run's machine, followed by whatever
+        :meth:`update_env_summary` added.
         """
         return env_summary(
             self.run_dir,
@@ -1872,9 +1872,9 @@ class BaseTrainer(abc.ABC):
         that may vanish. Call it yourself for a snapshot at any other moment.
 
         Repeating it is cheap and safe, which is what lets the loop do it unattended:
-        :func:`~train4all.utils.copy_dir` copies only the files that changed, replaces
-        each atomically, and prunes last — so an interrupted snapshot leaves the
-        mirror whole rather than gone.
+        the copy takes only the files that changed, replaces each atomically, and
+        prunes last — so an interrupted snapshot leaves the mirror whole rather than
+        gone.
 
         What the mirror leaves behind belongs to the run, not to a call, so it is
         configured as ``run_snapshot_exclude`` — a bare call takes whatever the
@@ -1906,8 +1906,8 @@ class BaseTrainer(abc.ABC):
         """Print the current GPU temperature via ``nvidia-smi``; warn above
         :attr:`_GPU_TEMP_WARN_C`.
 
-        The reading itself comes from :func:`~train4all.utils.gpu_temperature`;
-        what is left here is the reporting, which is the trainer's job.
+        The reading itself comes from the GPU probe in ``_utils``; what is left here
+        is the reporting, which is the trainer's job.
         """
         if not torch.cuda.is_available():
             self.print("CUDA not available. Skipping GPU temperature check.", level="warn")
@@ -2627,7 +2627,7 @@ class BaseTrainer(abc.ABC):
         return Notice(title=f"[train4all] {title}", body=body)
 
     def _warn(self, msg: str) -> None:
-        """A :data:`~train4all.utils.Printer` that warns — what a collaborator is handed
+        """A :data:`~train4all.Printer` that warns — what a collaborator is handed
         when it has something to report but no say in how loudly."""
         self.print(msg, level="warn")
 

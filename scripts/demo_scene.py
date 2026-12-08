@@ -22,7 +22,7 @@ import math
 import random
 from collections.abc import Iterator
 
-from train4all import PhaseSpec
+from train4all._dashboard import PhaseSpec
 
 type History = dict[str, dict[str, list[float]]]
 """Per-epoch metric history: ``metric → phase → value per epoch``."""

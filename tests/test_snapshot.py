@@ -13,7 +13,7 @@ import pytest
 from conftest import TinyTrainer, make_loader
 
 from train4all import Phase
-from train4all.utils import copy_dir, remove_dir
+from train4all._utils import copy_dir, remove_dir
 
 
 def test_train_mirrors_the_run_after_every_epoch(tmp_path):

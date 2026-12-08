@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from train4all.dashboard import Dashboard, DashboardConfig
+from train4all._dashboard import Dashboard, DashboardConfig
 
 
 @pytest.fixture

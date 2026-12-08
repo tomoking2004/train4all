@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Self
 
-from train4all.utils import (
+from train4all._utils import (
     DEFAULT_KEY_WIDTH,
     MetricTable,
     Printer,
@@ -45,7 +45,7 @@ class MetricStore:
     The metrics a run recorded: two tables and everything done to them.
 
     Epoch-level values are appended once per phase per epoch, step-level values
-    once per step. Both tables are :data:`~train4all.utils.MetricTable` —
+    once per step. Both tables are :data:`~train4all.MetricTable` —
     ``metric_name → phase_name → values`` — and both are exposed directly, so a
     caller that wants the raw numbers is never made to go through an accessor that
     only hands them back.
@@ -200,7 +200,8 @@ class MetricStore:
         *,
         print_fn: Printer | None = None,
     ) -> Path:
-        """Write the epoch table to *path* as JSON. See :func:`~train4all.utils.write_json`."""
+        """Write the epoch table to *path* as JSON. A failed write is reported through
+        *print_fn* and not raised, so the path is returned either way."""
         return self._export(self.epoch_table(metric_names, phase_names), path, print_fn)
 
     def export_step(
@@ -211,7 +212,8 @@ class MetricStore:
         *,
         print_fn: Printer | None = None,
     ) -> Path:
-        """Write the step table to *path* as JSON. See :func:`~train4all.utils.write_json`."""
+        """Write the step table to *path* as JSON. A failed write is reported through
+        *print_fn* and not raised, so the path is returned either way."""
         return self._export(self.step_table(metric_names, phase_names), path, print_fn)
 
     @staticmethod

@@ -123,8 +123,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from train4all._utils import TIMESTAMP_FORMAT, MetricTable
 from train4all._version import __version__
-from train4all.utils import TIMESTAMP_FORMAT, MetricTable
 
 __all__ = ["Dashboard", "DashboardConfig", "PhaseSpec"]
 

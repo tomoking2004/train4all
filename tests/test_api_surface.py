@@ -8,8 +8,7 @@ nothing else would notice them breaking.
 import torch
 from conftest import TinyTrainer, make_loader
 
-from train4all import Checkpoint, Phase
-from train4all.utils import package_versions
+from train4all import Checkpoint, Phase, package_versions
 
 # ── Model management ──────────────────────────────────────────────────────────
 

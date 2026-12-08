@@ -10,7 +10,7 @@ import pytest
 import torch.nn as nn
 from conftest import TinyTrainer
 
-from train4all.trainer.models import ModelLedger
+from train4all._trainer.models import ModelLedger
 
 
 @pytest.fixture

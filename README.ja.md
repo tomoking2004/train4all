@@ -141,9 +141,9 @@ trainer.test(make_loader(mnist(train=False)), use_best=True)
 | [Configuration](docs/configuration.md) | コンストラクタの全引数とクラス定数．設定の保存と，そこからのトレーナーの再構築 |
 | [Checkpointing](docs/checkpointing.md) | 保存，読み込み，独自の状態の保持，モデルもサブクラスも使わないチェックポイントの読み取り |
 | [Metrics](docs/metrics.md) | エポック単位とステップ単位の記録，重み付き平均，書き出し，実行のメトリクスの読み戻し |
-| [Live Dashboard](docs/dashboard.md) | ページが示すもの，`DashboardConfig` の全設定，独自のループからページを動かす方法 |
+| [Live Dashboard](docs/dashboard.md) | ページが示すもの，`DashboardConfig` の全設定 |
 | [Notifications](docs/notifications.md) | `notify` に渡す関数，通知の中身，メール・スマートフォン・チャットへ送る例 |
-| [Utilities](docs/utilities.md) | `train4all.utils` の補助の関数と型 |
+| [Utilities](docs/utilities.md) | クラスのほかに `train4all` が公開する型と補助の関数 |
 
 ---
 

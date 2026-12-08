@@ -53,9 +53,9 @@ import quickstart
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-import train4all.trainer.base as base
+import train4all._trainer.base as base
 from train4all import BaseTrainer
-from train4all.dashboard import Dashboard, DashboardConfig
+from train4all._dashboard import Dashboard, DashboardConfig
 
 ROOT   = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "assets"

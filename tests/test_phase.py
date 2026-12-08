@@ -4,7 +4,7 @@ import pytest
 from conftest import make_loader
 
 from train4all import Phase
-from train4all.trainer.phase import schedule_summary
+from train4all._trainer.phase import schedule_summary
 
 
 def test_a_phase_needs_a_name():

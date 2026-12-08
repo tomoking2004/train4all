@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from train4all.utils.log_utils import Printer
+from train4all._utils.log_utils import Printer
 
 __all__ = ["atomic_replace", "copy_dir", "copy_file", "remove_dir", "write_json"]
 

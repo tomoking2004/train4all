@@ -4,7 +4,7 @@ Machine introspection has its own file: `system.py` is branches no one runner ca
 enter, and `test_system.py` is where they are substituted.
 """
 
-from train4all.utils import (
+from train4all._utils import (
     DEFAULT_KEY_WIDTH,
     UnifiedLogger,
     get_metric_plot_filename,

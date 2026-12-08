@@ -1,5 +1,8 @@
-"""The README and the pages under `docs/` are the API reference, so every exported name
-must appear in them.
+"""What `train4all` promises, and that the documentation says all of it.
+
+The promise is the names importable from `train4all` itself — nothing under it is public —
+and the README and the pages under `docs/` are the API reference, so every one of those
+names must appear in them.
 
 This is the documentation invariant made executable: add a public method and the
 suite fails until the documentation says what it does. Without it, "the docs are complete"
@@ -8,13 +11,13 @@ is a claim that decays silently from the first commit after anyone checks.
 
 import inspect
 import pathlib
+import pkgutil
 import re
 
 import pytest
 
 import train4all
-from train4all import BaseTrainer, Checkpoint, Dashboard, DashboardConfig, Phase, PhaseSpec
-from train4all import utils as t4a_utils
+from train4all import BaseTrainer, Checkpoint, DashboardConfig, Phase
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REFERENCE = "\n".join(
@@ -55,9 +58,21 @@ def test_the_package_exports_are_documented(name):
     assert documented(name), f"train4all.{name} is exported but absent from the documentation"
 
 
-@pytest.mark.parametrize("name", sorted(t4a_utils.__all__))
-def test_the_utils_exports_are_documented(name):
-    assert documented(name), f"train4all.utils.{name} is exported but absent from the documentation"
+def test_the_package_exports_exactly_what_it_promises():
+    assert sorted(train4all.__all__) == [
+        "BaseTrainer", "Checkpoint", "DashboardConfig", "LogLevel", "MetricFn", "MetricStore",
+        "MetricTable", "ModuleSpec", "Notice", "Phase", "Printer", "TrainerLogger",
+        "UnifiedLogger", "__version__", "package_versions",
+    ]
+    for name in train4all.__all__:
+        assert hasattr(train4all, name), f"train4all.__all__ lists {name}, which is not there"
+
+
+def test_nothing_below_the_package_is_public():
+    """`from train4all import ...` is the one import path promised, so every module under
+    the package carries the underscore that says it may move."""
+    public = [m.name for m in pkgutil.iter_modules(train4all.__path__) if not m.name.startswith("_")]
+    assert not public, f"public modules under train4all: {public}"
 
 
 @pytest.mark.parametrize("name", public_surface(BaseTrainer))
@@ -92,16 +107,6 @@ def test_every_dashboard_setting_is_documented(name):
     assert documented(name), f"DashboardConfig.{name} is absent from the documentation"
 
 
-@pytest.mark.parametrize("name", sorted(PhaseSpec.__dataclass_fields__))
-def test_every_phasespec_field_is_documented(name):
-    assert documented(name), f"PhaseSpec.{name} is absent from the documentation"
-
-
-@pytest.mark.parametrize("name", public_members(Dashboard))
-def test_the_dashboard_members_are_documented(name):
-    assert documented(name), f"Dashboard.{name} is public but absent from the documentation"
-
-
 def test_phase_has_no_field_called_metrics():
     """`metrics` means metric *values* everywhere in the framework; the phase holds a
     *function*, and calling it `metrics` was the collision this rename removed."""
@@ -111,7 +116,7 @@ def test_phase_has_no_field_called_metrics():
 
 def test_the_version_is_resolved_in_exactly_one_place():
     from train4all import _version
-    from train4all.dashboard import engine
+    from train4all._dashboard import engine
 
     assert train4all.__version__ is _version.__version__
     assert engine.__version__ is _version.__version__

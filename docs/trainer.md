@@ -342,7 +342,7 @@ The schedule is *not* in `config.json`: [phases](#phases) are arguments to `trai
 The environment summary stops where a *training framework's* knowledge stops — the machine, the Python runtime, the PyTorch stack. Which libraries (or dataset revisions, or commits) your result actually depends on is a property of your project, so a run declares them the same way it declares [config entries](configuration.md#saved-config) and [checkpoint extras](checkpointing.md#persisting-custom-state-extras-vs-hooks) — by adding them:
 
 ```python
-from train4all.utils import package_versions
+from train4all import package_versions
 
 trainer.update_env_summary(package_versions("timm", "transformers", "scikit-learn"))
 trainer.update_env_summary({"commit": git_sha(), "dataset": DATA_REVISION})

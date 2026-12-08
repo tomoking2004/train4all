@@ -53,7 +53,7 @@ train4all = ["py.typed"]
 # The stylesheet and the shell the live dashboard is written into. An installed
 # train4all reads them beside its engine; left out, `use_dashboard=True` would
 # fail on a user's first run rather than here.
-"train4all.dashboard" = ["*.css", "*.html"]
+"train4all._dashboard" = ["*.css", "*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

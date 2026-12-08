@@ -9,7 +9,7 @@ import pytest
 from conftest import TinyTrainer, make_loader
 
 from train4all import Phase
-from train4all.trainer.report import Report
+from train4all._trainer.report import Report
 
 
 @pytest.fixture

@@ -24,7 +24,7 @@ from pathlib import Path
 
 import demo_scene as scene
 
-from train4all.dashboard import Dashboard, DashboardConfig
+from train4all._dashboard import Dashboard, DashboardConfig
 
 # The run directory is scratch: the page and its JSON only have to exist while the
 # browser is looking at them. So it lives in the system temp folder and is removed

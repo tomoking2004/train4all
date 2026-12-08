@@ -16,7 +16,7 @@ are written here.
 
 from typing import Any
 
-from train4all.utils import DEFAULT_KEY_WIDTH, Printer, print_dict_tree, separator_rule
+from train4all._utils import DEFAULT_KEY_WIDTH, Printer, print_dict_tree, separator_rule
 
 __all__ = ["Report"]
 

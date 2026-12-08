@@ -25,7 +25,7 @@ from typing import Any, Self
 
 import torch
 
-from train4all.utils import DEFAULT_KEY_WIDTH, MetricTable, Printer, atomic_replace, print_dict_tree
+from train4all._utils import DEFAULT_KEY_WIDTH, MetricTable, Printer, atomic_replace, print_dict_tree
 
 __all__ = ["Checkpoint"]
 

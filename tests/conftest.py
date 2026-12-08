@@ -10,7 +10,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
-from train4all import BaseTrainer, Dashboard
+from train4all import BaseTrainer
+from train4all._dashboard import Dashboard
 
 
 class TinyTrainer(BaseTrainer):

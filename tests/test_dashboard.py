@@ -14,8 +14,8 @@ from dataclasses import replace
 
 import pytest
 
-from train4all.dashboard import Dashboard, DashboardConfig, PhaseSpec
-from train4all.dashboard.engine import _CSS, _HTML_SHELL
+from train4all._dashboard import Dashboard, DashboardConfig, PhaseSpec
+from train4all._dashboard.engine import _CSS, _HTML_SHELL
 
 SCHEDULE = [
     PhaseSpec("train", training=True, steps=10),

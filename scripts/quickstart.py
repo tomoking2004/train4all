@@ -17,7 +17,7 @@ it starts.
 import contextlib
 from pathlib import Path
 
-from train4all.utils import remove_dir
+from train4all._utils import remove_dir
 
 ROOT   = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"

@@ -228,7 +228,7 @@ HOOK_COUNTS = [
 def lifecycle_hooks() -> list[str]:
     """The `on_*` methods a subclass may override, read from the class rather than counted
     by hand."""
-    source = (ROOT / "train4all" / "trainer" / "base.py").read_text(encoding="utf-8")
+    source = (ROOT / "train4all" / "_trainer" / "base.py").read_text(encoding="utf-8")
     trainer = next(
         n for n in ast.parse(source).body
         if isinstance(n, ast.ClassDef) and n.name == "BaseTrainer"

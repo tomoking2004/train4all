@@ -37,19 +37,3 @@ Whether there is a dashboard at all is `use_dashboard`, not a setting here.
 | `open_on_start` | `True` | Open in the system's default browser when training begins. |
 | `stale_after_ms` | `30000` | Mark the run **Offline** after this many ms without a heartbeat. An absolute liveness timeout, independent of `poll_interval_ms` — size it above your slowest synchronous pause (large checkpoint saves, heavy plotting). |
 | `use_server` | `True` | Start a local HTTP server (required for Chrome/Edge on `file://` pages). |
-
----
-
-## The Dashboard Engine
-
-The trainer drives the dashboard for you. For anyone feeding the page from their own loop, the engine behind it is exported: `Dashboard` and `PhaseSpec`, both importable from `train4all`. They live in `train4all.dashboard`, a subsystem beside `train4all.trainer` rather than a helper under it, which also holds the page it writes (`style.css`, `shell.html`) as package data.
-
-- `initialize()` writes the HTML shell once.
-- `update()` overwrites a small JSON file the page polls.
-- `finalize()` inlines that data into the page, so the page survives the process. `finalize(..., error=exc)` records a run that failed or was interrupted, with its reason, instead of a completed one.
-- `mark_started()` sets the moment elapsed time is counted from.
-- `heartbeat()` keeps a long synchronous pause from reading as *Offline*.
-- `open_browser()` raises the page on demand.
-- `url`, `path`, `active`, `elapsed`, and `poll_s` report where and how it is running.
-
-`PhaseSpec` is the flat projection of a [`Phase`](trainer.md#phases) that the page renders a schedule from (`name`, `training`, `steps`, `every`).

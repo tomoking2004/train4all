@@ -1,6 +1,6 @@
-from train4all.utils.dict_utils import MetricTable, replace_dict_keys
-from train4all.utils.file_utils import atomic_replace, copy_dir, copy_file, remove_dir, write_json
-from train4all.utils.log_utils import (
+from train4all._utils.dict_utils import MetricTable, replace_dict_keys
+from train4all._utils.file_utils import atomic_replace, copy_dir, copy_file, remove_dir, write_json
+from train4all._utils.log_utils import (
     DEFAULT_KEY_WIDTH,
     TIMESTAMP_FORMAT,
     LogLevel,
@@ -10,12 +10,12 @@ from train4all.utils.log_utils import (
     print_dict_tree,
     separator_rule,
 )
-from train4all.utils.plot_utils import (
+from train4all._utils.plot_utils import (
     get_metric_plot_filename,
     get_metric_plot_title,
     save_curves_plot,
 )
-from train4all.utils.system import (
+from train4all._utils.system import (
     GpuProbe,
     cpu_name,
     cuda_index,

@@ -139,9 +139,9 @@ Running it opens the [live dashboard](docs/dashboard.md) and streams a clean con
 | [Configuration](docs/configuration.md) | Every constructor parameter and class constant; saving a config and rebuilding a trainer from it |
 | [Checkpointing](docs/checkpointing.md) | Saving, loading, persisting custom state, and reading a checkpoint with no model or subclass |
 | [Metrics](docs/metrics.md) | Epoch- and step-level recording, weighted averaging, export, and reading a run's metrics back |
-| [Live Dashboard](docs/dashboard.md) | What the page shows, every `DashboardConfig` setting, and driving the page from your own loop |
+| [Live Dashboard](docs/dashboard.md) | What the page shows, and every `DashboardConfig` setting |
 | [Notifications](docs/notifications.md) | The `notify` function, what a notice says, and examples that send it by mail, to a phone, or to a chat |
-| [Utilities](docs/utilities.md) | The helpers in `train4all.utils` |
+| [Utilities](docs/utilities.md) | The types and helpers `train4all` exports beside its classes |
 
 ---
 

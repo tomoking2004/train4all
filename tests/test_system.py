@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import torch
 
-from train4all.utils import (
+from train4all._utils import (
     GpuProbe,
     cpu_name,
     cuda_index,

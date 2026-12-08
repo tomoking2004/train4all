@@ -2,7 +2,7 @@
 
 :data:`MetricTable` names the ``metric → phase → values`` nesting that the trainer, the
 metric store, the plots, and the dashboard payload all hand to one another, so the shape
-is spelled once rather than restated at every boundary. It lives in ``utils``, which
+is spelled once rather than restated at every boundary. It lives in ``_utils``, which
 imports nothing from the framework, because both the trainer and the dashboard need the
 name and the dashboard must not import the trainer to get it.
 
