@@ -1,8 +1,8 @@
-"""The lifecycle hooks, and the checkpoint dict protocol they lean on.
+"""The lifecycle hooks, and the checkpoint's `custom` section they lean on.
 
 `on_save_checkpoint(ckpt)` / `on_load_checkpoint(ckpt)` are the documented way to
 round-trip custom state (an EMA, an RNG state) across a resume, and the checkpointing
-guide shows `checkpoint["ema"] = ...` doing it. None of that had a test.
+guide shows `checkpoint.custom["ema"] = ...` doing it. None of that had a test.
 """
 
 import contextlib
@@ -16,13 +16,13 @@ from conftest import TinyTrainer, make_loader
 from train4all import Checkpoint, DashboardConfig, Phase
 
 
-def test_the_checkpoint_behaves_like_a_dict():
+def test_custom_state_lives_apart_from_the_reserved_keys():
     ckpt = Checkpoint({"models": {}})
-    assert "models" in ckpt
-    assert "ema" not in ckpt
-    ckpt["ema"] = [1, 2, 3]
-    assert ckpt["ema"] == [1, 2, 3]
-    assert ckpt.raw["ema"] == [1, 2, 3]
+    assert ckpt.custom == {}
+    ckpt.custom["ema"] = [1, 2, 3]
+    assert ckpt.custom["ema"] == [1, 2, 3]
+    assert ckpt.raw["custom"] == {"ema": [1, 2, 3]}
+    assert "ema" not in ckpt.raw
     assert bool(ckpt) is True
     assert bool(Checkpoint({})) is False
 
@@ -36,11 +36,11 @@ class WithEMA(TinyTrainer):
         self.loaded_ema: torch.Tensor | None = None
 
     def on_save_checkpoint(self, checkpoint: Checkpoint) -> None:
-        checkpoint["ema"] = self.ema.clone()
+        checkpoint.custom["ema"] = self.ema.clone()
 
     def on_load_checkpoint(self, checkpoint: Checkpoint) -> None:
-        if "ema" in checkpoint:
-            self.loaded_ema = checkpoint["ema"]
+        if "ema" in checkpoint.custom:
+            self.loaded_ema = checkpoint.custom["ema"]
 
 
 def test_custom_state_round_trips_through_the_hooks(run_dir):
@@ -60,7 +60,7 @@ def test_the_save_hook_does_not_fire_for_weights_only(run_dir):
     trainer.ensure_setup()
     trainer.ema = torch.tensor([9.0, 9.0, 9.0])
     trainer.save_weights(run_dir / "w.pth")
-    assert "ema" not in Checkpoint.load(run_dir / "w.pth")
+    assert Checkpoint.load(run_dir / "w.pth").raw.keys() == {"version", "models", "extras"}
 
 
 def test_the_hooks_fire_in_the_documented_order(run_dir):

@@ -94,7 +94,7 @@ def test_key_map_renames_state_dict_keys_on_the_fly(trainer):
 
     # Rewrite the saved keys so they no longer match the model...
     ckpt = Checkpoint.load(trainer.run_dir / "w.pth")
-    ckpt["models"] = {"net": {f"old.{k}": v for k, v in ckpt.models["net"].items()}}
+    ckpt.raw["models"] = {"net": {f"old.{k}": v for k, v in ckpt.models["net"].items()}}
     ckpt.save(trainer.run_dir / "renamed.pth")
 
     # ...and map them back on load.

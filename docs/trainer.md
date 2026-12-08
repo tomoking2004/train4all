@@ -212,7 +212,7 @@ def on_after_backward(self) -> None: ...                              # before u
 def on_before_optimizer_step(self) -> None: ...                       # after unscale/clip, before optimizer.step()
 
 # Checkpoint (full checkpoints only, not weights-only)
-def on_save_checkpoint(self, checkpoint: Checkpoint) -> None: ...      # attach custom state (checkpoint["ema"] = ...)
+def on_save_checkpoint(self, checkpoint: Checkpoint) -> None: ...      # attach custom state (checkpoint.custom["ema"] = ...)
 def on_load_checkpoint(self, checkpoint: Checkpoint) -> None: ...      # read it back after restore
 ```
 
@@ -230,7 +230,7 @@ A few timing guarantees worth knowing:
 - The step cache is cleared **before** `on_phase_start` fires.
 - Epoch metrics for the completed phase are already recorded **before** `on_phase_end` fires, so `get_epoch_metrics()` reflects the current epoch inside that hook.
 - `on_exception` fires for any error — including `KeyboardInterrupt` (Ctrl-C) — and the exception is **re-raised** afterwards. No checkpoint is auto-saved, since a mid-epoch save would persist an incomplete state.
-- `on_save_checkpoint` / `on_load_checkpoint` fire only for **full** checkpoints; weights-only saves/loads stay pure (models + extras). They pair with `update_checkpoint_extras()` for round-tripping custom state across a resume.
+- `on_save_checkpoint` / `on_load_checkpoint` fire only for **full** checkpoints; weights-only saves/loads stay pure (models + extras). They pair with `update_checkpoint_extras()` for round-tripping custom state across a resume. Keep that state to tensors and plain containers, so the file still [loads safely](checkpointing.md#loading-safely).
 
 ---
 

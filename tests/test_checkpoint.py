@@ -1,8 +1,10 @@
 """Checkpoint owns the on-disk format, so a trainer and an inspector never disagree."""
 
+import pickle
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 from conftest import TinyTrainer, make_loader
@@ -77,18 +79,6 @@ def test_excluded_models_stay_out_of_the_file(trainer):
     assert Checkpoint.load(trainer.run_dir / "c.pth").models == {}
 
 
-def test_legacy_training_state_keys_are_normalized():
-    """Old files stored best_val_loss / best_val_epoch; readers must not care."""
-    ckpt = Checkpoint({"training_state": {"best_val_loss": 0.25, "best_val_epoch": 4}})
-    assert ckpt.training_state["best_value"] == 0.25
-    assert ckpt.training_state["best_epoch"] == 4
-
-
-def test_a_canonical_key_wins_over_its_legacy_twin():
-    ckpt = Checkpoint({"training_state": {"best_value": 1.0, "best_val_loss": 9.0}})
-    assert ckpt.training_state["best_value"] == 1.0
-
-
 def test_the_best_checkpoint_tracks_the_monitored_metric(run_dir):
     trainer = TinyTrainer(
         num_epochs=4, learning_rate=0.1, run_dir=run_dir,
@@ -157,7 +147,7 @@ def test_a_failed_latest_write_is_not_copied_over_best(run_dir, monkeypatch):
 
 def test_an_interrupted_save_leaves_the_previous_file_untouched(run_dir, monkeypatch):
     path = run_dir / "ckpt.pth"
-    Checkpoint.build(models={}, extras={"marker": "old"}, weights_only=True).save(path)
+    Checkpoint.build(models={}, extras={"marker": "old"}, full=False).save(path)
     before = path.read_bytes()
 
     def dies_midway(_obj, f):
@@ -166,7 +156,7 @@ def test_an_interrupted_save_leaves_the_previous_file_untouched(run_dir, monkeyp
 
     monkeypatch.setattr(torch, "save", dies_midway)
     with pytest.raises(OSError, match="disk full"):
-        Checkpoint.build(models={}, extras={"marker": "new"}, weights_only=True).save(path)
+        Checkpoint.build(models={}, extras={"marker": "new"}, full=False).save(path)
 
     assert path.read_bytes() == before
     assert list(run_dir.iterdir()) == [path]      # and no temporary left behind
@@ -194,3 +184,170 @@ def test_an_interrupted_copy_leaves_the_previous_best_untouched(run_dir, monkeyp
 
     assert best.read_bytes() == before
     assert not list(best.parent.glob(".*.partial"))
+
+
+# ── The file format ───────────────────────────────────────────────────────────
+
+
+class WithScheduler(TinyTrainer):
+    def setup(self) -> None:
+        super().setup()
+        self.set_scheduler(torch.optim.lr_scheduler.StepLR, step_size=1)
+
+
+def test_a_full_checkpoint_has_exactly_the_documented_keys(run_dir):
+    trainer = WithScheduler(num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    trainer.train(Phase("train", make_loader(8), training=True))
+
+    ckpt = Checkpoint.load(trainer.get_latest_checkpoint_path())
+    assert set(ckpt.raw) == {
+        "version", "models", "extras", "optimizer_state", "scheduler_state",
+        "scaler_state", "training_state", "metrics", "custom",
+    }
+    assert set(ckpt.raw["training_state"]) == {
+        "current_epoch", "best_value", "best_epoch", "epochs_no_improve",
+    }
+    assert set(ckpt.raw["metrics"]) == {"epoch", "step"}
+    assert ckpt.raw["custom"] == {}
+
+
+def test_a_weights_only_build_has_just_models_and_extras():
+    ckpt = Checkpoint.build(models={}, extras={}, full=False)
+    assert set(ckpt.raw) == {"version", "models", "extras"}
+    assert Checkpoint.VERSION == "1"
+
+
+def test_the_checkpoint_has_no_item_access():
+    ckpt = Checkpoint.build(models={}, extras={})
+    with pytest.raises(TypeError):
+        ckpt["models"]  # type: ignore[index]
+    with pytest.raises(TypeError):
+        ckpt["models"] = {}  # type: ignore[index]
+    with pytest.raises(TypeError):
+        _ = "models" in ckpt  # type: ignore[operator]
+
+
+def test_a_checkpoint_the_trainer_wrote_loads_with_the_default_safe_load(run_dir):
+    trainer = WithScheduler(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    trainer.train(Phase("train", make_loader(8), training=True))
+
+    ckpt = Checkpoint.load(trainer.get_latest_checkpoint_path())
+    assert ckpt.optimizer_state is not None
+    assert ckpt.scheduler_state is not None
+
+    resumed = WithScheduler(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    resumed.load_latest_checkpoint()
+    assert resumed._current_epoch == 2
+
+
+# ── Safe loading ──────────────────────────────────────────────────────────────
+
+
+def _file_holding_a_path(trainer) -> Path:
+    """A full checkpoint whose ``custom`` holds a ``pathlib.Path`` — a type the safe loader refuses."""
+    trainer.ensure_setup()
+    ckpt = trainer._build_checkpoint()
+    ckpt.custom["where"] = Path("somewhere")
+    path = trainer.run_dir / "with_path.pth"
+    ckpt.save(path)
+    return path
+
+
+def test_the_safe_load_refuses_other_types_and_trusted_allows_them(trainer):
+    path = _file_holding_a_path(trainer)
+
+    with pytest.raises(pickle.UnpicklingError):
+        Checkpoint.load(path)
+    assert Checkpoint.load(path, trusted=True).custom["where"] == Path("somewhere")
+
+
+def test_a_refused_explicit_load_warns_and_leaves_the_trainer_alone(trainer, capsys):
+    path = _file_holding_a_path(trainer)
+    weights = trainer.net.weight.detach().clone()
+    trainer._current_epoch = 5
+
+    trainer.load_checkpoint(path)                     # must not raise
+
+    assert "add_safe_globals" in capsys.readouterr().out
+    assert trainer._current_epoch == 5
+    torch.testing.assert_close(trainer.net.weight.detach(), weights)
+
+
+def test_trusted_lets_the_trainer_load_what_the_safe_load_refused(trainer):
+    path = _file_holding_a_path(trainer)
+    trainer._current_epoch = 5
+
+    trainer.load_checkpoint(path, trusted=True)
+    assert trainer._current_epoch == 0                # the file's, not the 5 we set
+
+    trainer._current_epoch = 5
+    trainer.load_weights(path, trusted=True)
+    assert trainer._current_epoch == 5, "weights alone never rewind the training state"
+
+
+def test_registering_a_safe_global_lets_the_default_load_read_it(trainer):
+    path = _file_holding_a_path(trainer)
+
+    with torch.serialization.safe_globals([type(Path())]):
+        assert Checkpoint.load(path).custom["where"] == Path("somewhere")
+    with pytest.raises(pickle.UnpicklingError):
+        Checkpoint.load(path)                         # and the permission is gone again
+
+
+def test_resume_fails_loudly_on_an_unreadable_latest_checkpoint(run_dir):
+    trainer = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    latest = trainer.get_latest_checkpoint_path()
+    latest.parent.mkdir(parents=True)
+    latest.write_bytes(b"not a checkpoint")
+
+    with pytest.raises(RuntimeError, match="resume=True"):
+        trainer.train(Phase("train", make_loader(8), training=True))
+
+
+def test_resume_fails_loudly_on_a_latest_checkpoint_the_safe_load_refuses(run_dir):
+    trainer = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    trainer.ensure_setup()
+    ckpt = trainer._build_checkpoint()
+    ckpt.custom["where"] = Path("somewhere")
+    ckpt.save(trainer.get_latest_checkpoint_path())
+
+    with pytest.raises(RuntimeError, match="add_safe_globals"):
+        trainer.train(Phase("train", make_loader(8), training=True))
+
+
+def test_resume_without_a_latest_checkpoint_trains_from_scratch(run_dir):
+    trainer = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    trainer.train(Phase("train", make_loader(8), training=True))
+    assert trainer._current_epoch == 2
+
+
+# ── Plain floats ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("make", [np.float32, lambda v: np.float64(v), torch.tensor])
+def test_metric_values_are_recorded_as_plain_floats(run_dir, make):
+    class Odd(TinyTrainer):
+        def compute_metrics(self, batch):
+            return {"odd": make(0.5)}
+
+    trainer = Odd(num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    trainer.train(Phase("train", make_loader(8), training=True))
+
+    values = trainer.get_epoch_metrics()["odd"]["train"]
+    assert values and all(type(v) is float for v in values)
+    Checkpoint.load(trainer.get_latest_checkpoint_path())     # the safe load reads it back
+
+
+@pytest.mark.parametrize("weigh", [lambda n: np.int64(n), lambda n: torch.tensor(n)], ids=["numpy", "tensor"])
+def test_a_batch_weight_of_any_number_type_still_records_plain_floats(run_dir, weigh):
+    # The epoch value is a weighted mean, so the weight's type would leak into it.
+    class Weighted(TinyTrainer):
+        def get_batch_weight(self, batch):
+            return weigh(len(batch[0]))
+
+    trainer = Weighted(num_epochs=1, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    trainer.train(Phase("train", make_loader(8), training=True))
+
+    values = trainer.get_epoch_metrics()["loss"]["train"]
+    assert values and all(type(v) is float for v in values)
+    Checkpoint.load(trainer.get_latest_checkpoint_path())     # the safe load reads it back

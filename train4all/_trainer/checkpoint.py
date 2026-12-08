@@ -18,6 +18,11 @@ It serves both sides of the lifecycle:
         ckpt.print_summary()                 # version, models, components, training state, metrics
         weights = ckpt.models["encoder"]     # raw state dict, no architecture required
         print(ckpt.training_state["best_epoch"])
+
+Loading is safe by default: :meth:`Checkpoint.load` reads with
+``torch.load(weights_only=True)``, which rebuilds tensors and plain containers and
+nothing else, so opening a file cannot run code the file carries. A file that holds
+other types is read only on request (``trusted=True``).
 """
 
 from pathlib import Path
@@ -31,7 +36,7 @@ __all__ = ["Checkpoint"]
 
 
 def _describe(value: Any) -> str:
-    """Render a checkpoint ``extras`` value as a short, single-line preview."""
+    """Render a checkpoint ``extras`` or ``custom`` value as a short, single-line preview."""
     if value is None or isinstance(value, (str, int, float, bool)):
         text = repr(value)
         return text if len(text) <= 60 else f"{text[:57]}..."
@@ -46,8 +51,8 @@ class Checkpoint:
 
     Build one for saving with :meth:`build`, write it with :meth:`save`, or wrap
     a saved file with :meth:`load` (or an already-loaded dict via the
-    constructor). Accessors normalize the schema — including legacy key names —
-    so callers never touch raw dict keys.
+    constructor). The accessors are the schema, so callers never touch raw dict
+    keys.
 
     Args:
         raw: The checkpoint dict, as written by :meth:`save` / ``torch.save``.
@@ -55,9 +60,9 @@ class Checkpoint:
     """
 
     # ── On-Disk Schema ────────────────────────────────────────────────────────
-    # Bump when the saved layout changes incompatibly. Read paths stay tolerant
-    # of older files (see ``training_state``), so this is informational metadata.
-    VERSION: str = "1.1"
+    # Bump when the saved layout changes incompatibly. Informational metadata:
+    # nothing is translated between versions.
+    VERSION: str = "1"
 
     def __init__(self, raw: dict[str, Any], *, path: Path | str | None = None) -> None:
         self._raw = raw
@@ -66,7 +71,7 @@ class Checkpoint:
     # ── Construction & Persistence ────────────────────────────────────────────
 
     @classmethod
-    def load(cls, path: Path | str, *, map_location: Any = "cpu") -> Self:
+    def load(cls, path: Path | str, *, map_location: Any = "cpu", trusted: bool = False) -> Self:
         """
         Load a checkpoint file from disk.
 
@@ -75,16 +80,26 @@ class Checkpoint:
             map_location: Device mapping forwarded to :func:`torch.load`.
                 Defaults to ``"cpu"`` so a checkpoint inspects anywhere, even on
                 a host without the GPU it was trained on.
+            trusted: ``False`` (the default) reads the file with
+                ``torch.load(weights_only=True)`` — tensors and plain containers
+                only, so loading cannot run code the file carries. A file holding
+                other types (a NumPy array, a dataclass, a ``pathlib.Path``) is then
+                refused; allow your own types with
+                :func:`torch.serialization.add_safe_globals`, or pass ``True`` to
+                unpickle whatever the file holds. Do that only for a file you trust:
+                unpickling can execute arbitrary code.
 
         Returns:
             The loaded :class:`Checkpoint`.
 
         Raises:
             FileNotFoundError: If *path* does not exist.
+            pickle.UnpicklingError: If ``trusted`` is ``False`` and the file holds a
+                type the safe loader does not allow.
             ValueError: If the file is not a train4all checkpoint dict.
         """
         path = Path(path)
-        raw = torch.load(path, map_location=map_location, weights_only=False)
+        raw = torch.load(path, map_location=map_location, weights_only=not trusted)
         if not isinstance(raw, dict):
             raise ValueError(
                 f"{path} is not a train4all checkpoint "
@@ -98,30 +113,32 @@ class Checkpoint:
         *,
         models: dict[str, Any],
         extras: dict[str, Any],
-        weights_only: bool = False,
-        optimizer: dict[str, Any] | None = None,
-        scheduler: dict[str, Any] | None = None,
-        scaler: dict[str, Any] | None = None,
+        full: bool = True,
+        optimizer_state: dict[str, Any] | None = None,
+        scheduler_state: dict[str, Any] | None = None,
+        scaler_state: dict[str, Any] | None = None,
         training_state: dict[str, Any] | None = None,
         metrics: dict[str, MetricTable] | None = None,
     ) -> Self:
         """Assemble a checkpoint, ready to :meth:`save`.
 
-        A weights-only checkpoint carries just ``models`` and ``extras``; a full
-        checkpoint adds optimizer, scheduler, scaler, training state, and metrics.
-        Custom state can still be attached before saving via item assignment
-        (``ckpt["ema"] = ...``), e.g. from ``on_save_checkpoint``.
+        A full checkpoint carries everything a run resumes from: the optimizer,
+        scheduler, and scaler states, the training state, the metrics, and an empty
+        :attr:`custom` section. ``full=False`` carries just ``models`` and ``extras``
+        — the weights alone. Your own state goes in :attr:`custom`
+        (``ckpt.custom["ema"] = ...``), e.g. from ``on_save_checkpoint``.
         """
         data: dict[str, Any] = {"version": cls.VERSION, "models": models, "extras": extras}
-        if not weights_only:
+        if full:
             data.update({
-                "optimizer":      optimizer,
-                "scheduler":      scheduler,
-                "scaler":         scaler,
-                # Stored as {}, not None: the ``training_state`` / ``metrics``
-                # properties are typed as always returning a dict.
-                "training_state": training_state or {},
-                "metrics":        metrics or {},
+                "optimizer_state": optimizer_state,
+                "scheduler_state": scheduler_state,
+                "scaler_state":    scaler_state,
+                # Stored as {}, not None: the ``training_state`` / ``metrics`` /
+                # ``custom`` properties are typed as always returning a dict.
+                "training_state":  training_state or {},
+                "metrics":         metrics or {},
+                "custom":          {},
             })
         return cls(data)
 
@@ -130,8 +147,7 @@ class Checkpoint:
         Serialize the checkpoint to *path*, creating parent directories as needed.
 
         Writes the underlying dict rather than the wrapper, so the on-disk format
-        stays a plain ``torch.save`` payload that any reader — including an older
-        train4all — can load.
+        stays a plain ``torch.save`` payload that ``torch.load`` alone can read.
 
         The bytes go through a temporary beside *path* (:func:`atomic_replace`),
         so an interrupted save leaves the previous file (or none) in place rather
@@ -170,39 +186,40 @@ class Checkpoint:
     @property
     def optimizer_state(self) -> dict[str, Any] | None:
         """Optimizer state dict, or ``None`` (absent / weights-only checkpoint)."""
-        return self._raw.get("optimizer")
+        return self._raw.get("optimizer_state")
 
     @property
     def scheduler_state(self) -> dict[str, Any] | None:
         """Scheduler state dict, or ``None`` (absent / weights-only checkpoint)."""
-        return self._raw.get("scheduler")
+        return self._raw.get("scheduler_state")
 
     @property
     def scaler_state(self) -> dict[str, Any] | None:
         """AMP ``GradScaler`` state dict, or ``None`` (absent / weights-only checkpoint)."""
-        return self._raw.get("scaler")
+        return self._raw.get("scaler_state")
 
     @property
     def training_state(self) -> dict[str, Any]:
         """Resume state: ``current_epoch``, ``best_value``, ``best_epoch``, and
-        ``epochs_no_improve``.
-
-        Legacy key names (``best_val_loss`` / ``best_val_epoch`` from older files)
-        are normalized to the canonical names without overwriting a canonical key
-        that is already present. Missing entries are simply absent, so callers can
-        fall back to their own defaults.
+        ``epochs_no_improve``. Empty in a weights-only checkpoint.
         """
-        state = dict(self._raw.get("training_state", {}))
-        if "best_value" not in state and "best_val_loss" in state:
-            state["best_value"] = state["best_val_loss"]
-        if "best_epoch" not in state and "best_val_epoch" in state:
-            state["best_epoch"] = state["best_val_epoch"]
-        return state
+        return self._raw.get("training_state", {})
 
     @property
     def metrics(self) -> dict[str, MetricTable]:
-        """Recorded metric tables, keyed ``"epoch_metrics"`` / ``"step_metrics"``."""
+        """Recorded metric tables, keyed ``"epoch"`` / ``"step"``."""
         return self._raw.get("metrics", {})
+
+    @property
+    def custom(self) -> dict[str, Any]:
+        """Your own state, kept apart from the keys the format reserves.
+
+        Write to it in ``on_save_checkpoint`` (``checkpoint.custom["ema"] = ...``)
+        and read it back in ``on_load_checkpoint``. A name here can never collide
+        with a key a later format version adds. Keep the values to tensors and
+        plain containers, so the file still loads safely (see :meth:`load`).
+        """
+        return self._raw.setdefault("custom", {})
 
     # ── Inspection ────────────────────────────────────────────────────────────
 
@@ -234,7 +251,7 @@ class Checkpoint:
                 for name, m in models.items()
             }
         out["components"] = {
-            name: ("present" if self._raw.get(name) is not None else "absent")
+            name: ("present" if self._raw.get(f"{name}_state") is not None else "absent")
             for name in ("optimizer", "scheduler", "scaler")
         }
         if self.training_state:
@@ -243,6 +260,8 @@ class Checkpoint:
             out["metrics"] = ", ".join(self.metric_names())
         if self.extras:
             out["extras"] = {k: _describe(v) for k, v in self.extras.items()}
+        if self._raw.get("custom"):
+            out["custom"] = {k: _describe(v) for k, v in self.custom.items()}
         return out
 
     def print_summary(
@@ -267,15 +286,6 @@ class Checkpoint:
 
     def __bool__(self) -> bool:
         return bool(self._raw)
-
-    def __contains__(self, key: str) -> bool:
-        return key in self._raw
-
-    def __getitem__(self, key: str) -> Any:
-        return self._raw[key]
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        self._raw[key] = value
 
     def __repr__(self) -> str:
         fields = [f"version={self.version!r}", f"models={list(self.models)!r}"]

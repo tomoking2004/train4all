@@ -18,6 +18,7 @@ import abc
 import inspect
 import json
 import math
+import pickle
 import random
 import socket
 import subprocess
@@ -155,7 +156,9 @@ class BaseTrainer(abc.ABC):
             only at a call site: the per-epoch mirror ``train()`` takes is
             unattended, and could otherwise never be anything but complete.
             :meth:`snapshot_run` overrides it for a single call.
-        resume: Resume from the latest checkpoint at the start of training.
+        resume: Resume from the latest checkpoint at the start of training. With
+            none to resume from, the run starts fresh; one that exists but cannot be
+            read is an error rather than a silent restart.
         save_every: Save a periodic checkpoint every *N* epochs.
         record_step_metrics: Record per-step metrics. The master switch; each
             phase decides whether it takes part (see ``Phase.record_steps``,
@@ -578,9 +581,10 @@ class BaseTrainer(abc.ABC):
         """
         Called while a full checkpoint is being built, before it is written.
 
-        Attach custom state to persist by indexing ``checkpoint`` like a dict
-        (``checkpoint["ema"] = self.ema.state_dict()``) — the counterpart of
-        :meth:`on_load_checkpoint`. Not called for weights-only saves.
+        Attach custom state to persist through ``checkpoint.custom``
+        (``checkpoint.custom["ema"] = self.ema.state_dict()``) — the counterpart of
+        :meth:`on_load_checkpoint`. Keep it to tensors and plain containers, so the
+        file still loads safely. Not called for weights-only saves.
 
         Args:
             checkpoint: The :class:`Checkpoint` about to be saved.
@@ -591,10 +595,11 @@ class BaseTrainer(abc.ABC):
         Called after a full checkpoint has been restored, with the loaded
         :class:`Checkpoint`.
 
-        Read back custom state written in :meth:`on_save_checkpoint` by indexing
-        it (``checkpoint["ema"]``), or reach for its typed accessors. Extras from
-        ``update_checkpoint_extras()`` restore automatically (read them via
-        :meth:`get_checkpoint_extras`). Not called for weights-only loads.
+        Read back custom state written in :meth:`on_save_checkpoint` from
+        ``checkpoint.custom`` (``checkpoint.custom["ema"]``), or reach for its typed
+        accessors. Extras from ``update_checkpoint_extras()`` restore automatically
+        (read them via :meth:`get_checkpoint_extras`). Not called for weights-only
+        loads.
 
         Args:
             checkpoint: The :class:`Checkpoint` that was just loaded.
@@ -1024,7 +1029,11 @@ class BaseTrainer(abc.ABC):
         self.ensure_setup()
 
         if self.resume and self.has_latest_checkpoint():
-            self.load_latest_checkpoint()
+            # ``required``: a run told to resume must not quietly start over because
+            # the file it was to resume from could not be read.
+            self._load_checkpoint(
+                self.get_latest_checkpoint_path(), "💾 Loading latest checkpoint", required=True,
+            )
 
         self._print_model_summary()
         self._print_optimization_summary()
@@ -1516,7 +1525,7 @@ class BaseTrainer(abc.ABC):
         """
         path = Path(path)
         self._write_checkpoint(
-            path, self._build_checkpoint(weights_only=True),
+            path, self._build_checkpoint(full=False),
             f"💾 Model weights saved: {path.name}",
         )
 
@@ -1544,6 +1553,7 @@ class BaseTrainer(abc.ABC):
         *,
         strict: bool = False,
         key_map: dict[str, str] | None = None,
+        trusted: bool = False,
     ) -> None:
         """
         Load a full checkpoint (models, optimizer, scheduler, and training state).
@@ -1552,8 +1562,15 @@ class BaseTrainer(abc.ABC):
             path: Path to the checkpoint file.
             strict: Enforce exact key matching when loading model state dicts.
             key_map: Optional mapping to rename state-dict keys before loading.
+            trusted: ``False`` (default) loads safely — tensors and plain containers
+                only, so the file cannot run code. A file holding other types is
+                then refused; allow your own with
+                :func:`torch.serialization.add_safe_globals`, or pass ``True`` for a
+                file you trust (unpickling can execute arbitrary code).
         """
-        self._load_checkpoint(Path(path), "💾 Loading checkpoint", strict=strict, key_map=key_map)
+        self._load_checkpoint(
+            Path(path), "💾 Loading checkpoint", strict=strict, key_map=key_map, trusted=trusted,
+        )
 
     @final
     @_require_setup
@@ -1563,6 +1580,7 @@ class BaseTrainer(abc.ABC):
         *,
         strict: bool = False,
         key_map: dict[str, str] | None = None,
+        trusted: bool = False,
     ) -> None:
         """
         Load only model weights from a checkpoint.
@@ -1571,10 +1589,12 @@ class BaseTrainer(abc.ABC):
             path: Path to the checkpoint file.
             strict: Enforce exact key matching.
             key_map: Optional mapping to rename state-dict keys before loading.
+            trusted: As for :meth:`load_checkpoint` — ``False`` (default) loads
+                safely; ``True`` unpickles whatever the file holds.
         """
         self._load_checkpoint(
             Path(path), "💾 Loading model weights",
-            strict=strict, key_map=key_map, weights_only=True,
+            strict=strict, key_map=key_map, full=False, trusted=trusted,
         )
 
     @final
@@ -1606,7 +1626,7 @@ class BaseTrainer(abc.ABC):
         unlike the full :meth:`load_best_checkpoint`.
         """
         self._load_checkpoint(
-            self.get_best_checkpoint_path(), "🏆 Loading best weights", weights_only=True
+            self.get_best_checkpoint_path(), "🏆 Loading best weights", full=False,
         )
 
     @final
@@ -1631,6 +1651,10 @@ class BaseTrainer(abc.ABC):
     def update_checkpoint_extras(self, extras: dict[str, Any]) -> None:
         """
         Add or overwrite entries in the checkpoint ``extras`` dict.
+
+        Keep the values to tensors and plain containers (numbers, strings, lists,
+        dicts): checkpoints are loaded safely, and a file holding any other type is
+        refused — which, with ``resume=True``, stops the next run.
 
         Args:
             extras: Key-value pairs to merge into the extras dict.
@@ -2137,10 +2161,10 @@ class BaseTrainer(abc.ABC):
             if self.progress_bar else None
         )
         accumulated: dict[str, float] = {}
-        total_weight = 0
+        total_weight = 0.0
         num_steps = self._loader_len(phase.loader)  # 0 for length-less IterableDataset loaders
         for step, batch in enumerate(pbar or phase.loader, 1):
-            weight = self.get_batch_weight(batch)
+            weight = float(self.get_batch_weight(batch))
             metrics = self._execute_step(batch, phase, step=step, num_steps=num_steps, weight=weight)
             self._metrics.accumulate(accumulated, metrics, weight)
             total_weight += weight
@@ -2169,7 +2193,7 @@ class BaseTrainer(abc.ABC):
             # epoch loop already computes it (for metric averaging) and passes it in;
             # the standalone ``execute_step`` path computes it here on demand.
             if phase.training and weight is None:
-                weight = self.get_batch_weight(batch)
+                weight = float(self.get_batch_weight(batch))
             metrics = self._compute_step(batch, phase, weight=weight, apply_update=apply_update)
             # Throttle intermediate steps, but always write the final step of a phase,
             # so the dashboard's epoch bar reaches the phase's end before the phase resets.
@@ -2216,7 +2240,9 @@ class BaseTrainer(abc.ABC):
         # otherwise leaks both memory and time during training phases (where
         # grad would still be enabled by the context above).
         with torch.no_grad(), self._autocast():
-            metrics = metric_fn(batch)
+            # Plain floats from here on, so what a step returns, prints, and averages
+            # is the same kind of number the tables record (see ``_plain_floats``).
+            metrics = self._plain_floats(metric_fn(batch))
         # Loss leads, and it is the trainer's — a metric function can neither redefine
         # it nor displace it. Insertion order is what everything downstream reads the
         # metrics in (the console tables, the progress bar, the exports, the plots), and
@@ -2370,6 +2396,9 @@ class BaseTrainer(abc.ABC):
     def _update_early_stopping(self, monitor_value: float | None) -> None:
         if monitor_value is None:
             return
+        # A caller's own loop may hand over a NumPy scalar; it is saved as the best
+        # value, so it is made a plain float for the same reason the metrics are.
+        monitor_value = float(monitor_value)
         if self._is_improvement(monitor_value, self._best_value):
             self._best_value = monitor_value
             self._best_epoch = self._current_epoch
@@ -2479,7 +2508,7 @@ class BaseTrainer(abc.ABC):
 
     # ── Internal: Checkpoints (save) ──────────────────────────────────────────
 
-    def _build_checkpoint(self, weights_only: bool = False) -> Checkpoint:
+    def _build_checkpoint(self, *, full: bool = True) -> Checkpoint:
         # ``Checkpoint`` owns the schema; a weights-only checkpoint is just
         # models + extras, so the training components are never even assembled.
         models = {
@@ -2488,15 +2517,15 @@ class BaseTrainer(abc.ABC):
             if k not in self._ckpt_excludes
         }
         extras = dict(self._ckpt_extras)
-        if weights_only:
-            return Checkpoint.build(models=models, extras=extras, weights_only=True)
+        if not full:
+            return Checkpoint.build(models=models, extras=extras, full=False)
 
         checkpoint = Checkpoint.build(
             models=models,
             extras=extras,
-            optimizer=self._optimizer.state_dict() if self._optimizer else None,
-            scheduler=self._scheduler.state_dict() if self._scheduler else None,
-            scaler=self._scaler.state_dict(),
+            optimizer_state=self._optimizer.state_dict() if self._optimizer else None,
+            scheduler_state=self._scheduler.state_dict() if self._scheduler else None,
+            scaler_state=self._scaler.state_dict(),
             training_state={
                 "current_epoch":     self._current_epoch,
                 "best_value":        self._best_value,
@@ -2504,8 +2533,8 @@ class BaseTrainer(abc.ABC):
                 "epochs_no_improve": self._epochs_no_improve,
             },
             metrics={
-                "epoch_metrics": self._metrics.epoch,
-                "step_metrics":  self._metrics.step,
+                "epoch": self._metrics.epoch,
+                "step":  self._metrics.step,
             },
         )
         # Subclasses attach custom state to full checkpoints only;
@@ -2544,13 +2573,23 @@ class BaseTrainer(abc.ABC):
         self,
         path: Path | str,
         label: str,
+        *,
         strict: bool = False,
         key_map: dict[str, str] | None = None,
-        weights_only: bool = False,
+        full: bool = True,
+        trusted: bool = False,
+        required: bool = False,
     ) -> None:
+        """Load the checkpoint at *path* into the trainer.
+
+        ``full=False`` takes the weights and extras alone. ``trusted`` is the
+        caller's word that the file may be unpickled freely; every load the trainer
+        starts on its own (resume, latest, best) leaves it ``False``. A file that
+        cannot be read is a warning — unless ``required``, when it is an error.
+        """
         self.print(f"{label} ...")
         self._report.rule()
-        ckpt = self._read_checkpoint(path)
+        ckpt = self._read_checkpoint(path, trusted=trusted, required=required)
         if not ckpt:
             return
 
@@ -2573,7 +2612,7 @@ class BaseTrainer(abc.ABC):
             self._ckpt_extras.update(ckpt.extras)
             loaded["extras"] = "restored"
 
-        if not weights_only:
+        if full:
             # Optimizer, scheduler, and scaler share one load-and-record path.
             for name, obj, state in (
                 ("optimizer", self._optimizer, ckpt.optimizer_state),
@@ -2584,8 +2623,6 @@ class BaseTrainer(abc.ABC):
                 if status is not None:
                     loaded[name] = status
 
-            # ``Checkpoint.training_state`` already normalizes legacy key names,
-            # so older checkpoints restore through the canonical fields here.
             ts = ckpt.training_state
             self._current_epoch     = ts.get("current_epoch",     self._current_epoch)
             self._best_value        = ts.get("best_value",        self._best_value)
@@ -2593,8 +2630,8 @@ class BaseTrainer(abc.ABC):
             self._epochs_no_improve = ts.get("epochs_no_improve", self._epochs_no_improve)
             loaded["training_state"] = "restored"
 
-            self._metrics.epoch = ckpt.metrics.get("epoch_metrics", self._metrics.epoch)
-            self._metrics.step  = ckpt.metrics.get("step_metrics",  self._metrics.step)
+            self._metrics.epoch = ckpt.metrics.get("epoch", self._metrics.epoch)
+            self._metrics.step  = ckpt.metrics.get("step",  self._metrics.step)
             loaded["metrics"] = "restored"
 
             # Let subclasses restore any custom state from the loaded
@@ -2603,14 +2640,40 @@ class BaseTrainer(abc.ABC):
 
         self._report.tree(loaded, max_depth=0)
 
-    def _read_checkpoint(self, path: Path | str) -> Checkpoint | None:
-        """Read the checkpoint at *path*, or return ``None`` (logging a warning) on failure."""
+    def _read_checkpoint(
+        self, path: Path | str, *, trusted: bool = False, required: bool = False,
+    ) -> Checkpoint | None:
+        """Read the checkpoint at *path*, or return ``None`` (logging a warning) on failure.
+
+        With ``required``, a failure is raised instead: the caller cannot go on
+        without the file.
+        """
         try:
-            return Checkpoint.load(path, map_location=self.device)
-        except FileNotFoundError:
-            self.print(f"Checkpoint not found: {path}", level="warning")
+            return Checkpoint.load(path, map_location=self.device, trusted=trusted)
         except Exception as e:
-            self.print(f"Failed to load checkpoint '{path}': {e}", level="warning")
+            if isinstance(e, FileNotFoundError):
+                problem = f"Checkpoint not found: {path}"
+            else:
+                problem = f"Failed to load checkpoint '{path}': {e}"
+            # The safe loader names a type it refuses as a "global". Bytes that are
+            # no checkpoint at all raise the same class without one, and get no
+            # advice about types.
+            refused_type = (
+                not trusted and isinstance(e, pickle.UnpicklingError) and "global" in str(e).lower()
+            )
+            allow = "allow its types with torch.serialization.add_safe_globals([...])"
+            if required:
+                advice = f"If the file is yours, {allow} before training. " if refused_type else ""
+                raise RuntimeError(
+                    f"{problem}\nresume=True needs this checkpoint. {advice}"
+                    "resume=False starts over instead, and deletes the run's existing checkpoints."
+                ) from e
+            if refused_type:
+                problem += (
+                    "\nThe file was read safely (tensors and plain containers only). "
+                    f"If you trust it, {allow}, or load it with load_checkpoint(path, trusted=True)."
+                )
+            self.print(problem, level="warning")
         self.print()
         return None
 
@@ -2662,14 +2725,25 @@ class BaseTrainer(abc.ABC):
     # ── Internal: Metrics ─────────────────────────────────────────────────────
 
     def _record_epoch_metrics(self, metrics: dict[str, float], phase_name: str) -> None:
-        self._metrics.record_epoch(metrics, phase_name)
+        self._metrics.record_epoch(self._plain_floats(metrics), phase_name)
 
     def _record_step_metrics(self, metrics: dict[str, float], phase_name: str) -> None:
         # ``step_metric_names`` is this trainer's setting, so it is applied before
         # the store is told anything — the store records what it is handed.
         if self.step_metric_names is not None:
             metrics = {k: v for k, v in metrics.items() if k in self.step_metric_names}
-        self._metrics.record_step(metrics, phase_name)
+        self._metrics.record_step(self._plain_floats(metrics), phase_name)
+
+    @staticmethod
+    def _plain_floats(metrics: dict[str, Any]) -> dict[str, float]:
+        """*metrics* with every value a built-in ``float``.
+
+        What the metric tables hold is what a checkpoint saves, and the safe loader
+        reads back tensors and plain numbers only — a NumPy scalar in a table would
+        make the trainer's own checkpoint unreadable to it. So the tables take
+        nothing else, whatever a metric function or a batch weight returned.
+        """
+        return {name: float(value) for name, value in metrics.items()}
 
     # ── Internal: Display ─────────────────────────────────────────────────────
 

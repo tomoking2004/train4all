@@ -19,6 +19,9 @@ trainer.load_weights("run/weights_only.pth")              # weights only, skip o
 # Rename state-dict keys on the fly (useful when the model architecture changed).
 trainer.load_checkpoint("old.pth", key_map={"old_prefix.": "new_prefix."})
 
+# A file holding types beyond tensors and plain containers (see "Loading Safely").
+trainer.load_checkpoint("run/my_checkpoint.pth", trusted=True)
+
 # Querying
 trainer.has_latest_checkpoint()
 trainer.has_best_checkpoint()
@@ -53,14 +56,36 @@ def setup(self):
     self.update_checkpoint_extras({"class_names": CLASSES})   # static — set once
 
 def on_save_checkpoint(self, checkpoint):
-    checkpoint["ema"] = self.ema.state_dict()                 # dynamic — captured each save
+    checkpoint.custom["ema"] = self.ema.state_dict()          # dynamic — captured each save
 
 def on_load_checkpoint(self, checkpoint):
-    if "ema" in checkpoint:
-        self.ema.load_state_dict(checkpoint["ema"])
+    if "ema" in checkpoint.custom:
+        self.ema.load_state_dict(checkpoint.custom["ema"])
 ```
 
-The hook receives a [`Checkpoint`](#inspecting-a-checkpoint): index it like a dict (`checkpoint["ema"]`, `"ema" in checkpoint`) or reach for its typed accessors.
+The hook receives a [`Checkpoint`](#inspecting-a-checkpoint): your own state lives in its `custom` dict, apart from the keys the format reserves, and the typed accessors (`checkpoint.models`, `checkpoint.optimizer_state`, ...) read the rest. Keep `custom` to tensors and plain containers, so the file still [loads safely](#loading-safely).
+
+---
+
+## Loading Safely
+
+Loading is safe by default: a checkpoint is read with `torch.load(weights_only=True)`, which rebuilds tensors and plain containers (dicts, lists, numbers, strings) and nothing else, so opening a file cannot run code the file carries. A file holding any other type — a `pathlib.Path`, a NumPy array, a dataclass instance — is refused with `pickle.UnpicklingError`. Two ways to read it:
+
+```python
+import torch
+
+# Allow your own types — the safe loader then rebuilds them, and nothing else.
+torch.serialization.add_safe_globals([MyState])
+trainer.load_checkpoint("run/my_checkpoint.pth")
+
+# Or, for a file you trust, unpickle whatever it holds (this can execute arbitrary code).
+trainer.load_checkpoint("run/my_checkpoint.pth", trusted=True)
+Checkpoint.load("run/my_checkpoint.pth", trusted=True)
+```
+
+`load_weights()` takes `trusted` too. Every load the trainer starts itself — resuming at the start of `train()`, `load_latest_checkpoint()`, `load_best_checkpoint()`, `load_best_weights()`, `test(use_best=True)` — is always the safe load. An explicit load that fails only warns, with a hint toward the two options above; but with `resume=True`, a `latest.pth` that exists and cannot be read (corrupt, or holding a type the safe loader refuses) raises `RuntimeError` rather than quietly starting over. No `latest.pth` is a fresh start.
+
+Metric values are made plain `float`s before they are recorded, so a NumPy scalar from `compute_metrics()` never makes a checkpoint unreadable to the safe loader.
 
 ---
 
@@ -71,19 +96,20 @@ The hook receives a [`Checkpoint`](#inspecting-a-checkpoint): index it like a di
 ```python
 from train4all import Checkpoint
 
-ckpt = Checkpoint.load("run/checkpoints/best.pth")   # map_location="cpu" by default
+ckpt = Checkpoint.load("run/checkpoints/best.pth")   # map_location="cpu"; safe load unless trusted=True
 ckpt.print_summary()                  # tree: version, models + param counts, components, training state, metrics
 ckpt.summary()                        # the same overview, as a plain dict
 
 ckpt.version                          # on-disk format version (Checkpoint.VERSION is what a save stamps)
 ckpt.models["encoder"]                # a raw state dict — no architecture required
 ckpt.model_summary()                  # {name: {"parameters": int, "tensors": int}}
-ckpt.training_state["best_epoch"]     # legacy key names normalized automatically
+ckpt.training_state["best_epoch"]     # current_epoch, best_value, best_epoch, epochs_no_improve
 ckpt.extras                           # custom metadata embedded via update_checkpoint_extras()
-ckpt.metrics                          # recorded {"epoch_metrics": ..., "step_metrics": ...}
+ckpt.metrics                          # recorded {"epoch": ..., "step": ...}
 ckpt.metric_names()                   # sorted union of metric names across both tables
 ckpt.optimizer_state                  # None for a weights-only checkpoint
 ckpt.scheduler_state                  # likewise
 ckpt.scaler_state                     # likewise
+ckpt.custom                           # your own state, written in on_save_checkpoint()
 ckpt.raw                              # the underlying dict, for anything not surfaced above
 ```
