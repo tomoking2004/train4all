@@ -11,6 +11,7 @@ trainer's own file stays about training.
 import contextlib
 import gc
 import importlib.metadata
+import math
 import multiprocessing
 import platform
 import shutil
@@ -202,7 +203,7 @@ class GpuProbe:
         self._handle: Any = None
         self._nvml_failed = False
         self._cache: tuple[int, int, int] = (0, 0, 0)
-        self._cache_t: float = 0.0
+        self._cache_t: float = -math.inf  # on the monotonic clock
 
     def memory_mib(self) -> tuple[int, int, int]:
         """Return ``(used, total, free)`` GPU memory in MiB. ``(0, 0, 0)`` if unreadable."""
@@ -223,7 +224,7 @@ class GpuProbe:
             except Exception:
                 self._nvml_failed = True   # NVML unavailable — use the smi fallback
 
-        now = time.time()
+        now = time.monotonic()
         if now - self._cache_t < self.ttl_s:
             return self._cache
         self._cache_t = now

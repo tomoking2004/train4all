@@ -250,7 +250,10 @@ class Dashboard:
         self._config = config
         self._html_path = (run_dir / config.filename).resolve()
         self._data_path = (run_dir / config.data_filename).resolve()
+        # When the run started, twice over: on the wall clock, to show; and on the
+        # monotonic clock, to measure from (see ``elapsed``).
         self._started_at: datetime | None = None
+        self._started_mono: float | None = None
         self._status: str = "idle"
         self._trainer_config: dict[str, Any] = {}
         self._env_summary: dict[str, Any] = {}
@@ -302,8 +305,14 @@ class Dashboard:
 
     @property
     def elapsed(self) -> timedelta | None:
-        """Wall-clock time since :meth:`mark_started`, or ``None`` if not yet started."""
-        return datetime.now() - self._started_at if self._started_at else None
+        """Time since :meth:`mark_started`, or ``None`` if not yet started.
+
+        Measured on the monotonic clock, so an adjustment of the wall clock (NTP,
+        daylight saving) cannot stretch or shrink it.
+        """
+        if self._started_mono is None:
+            return None
+        return timedelta(seconds=time.monotonic() - self._started_mono)
 
     @property
     def poll_s(self) -> float:
@@ -343,7 +352,7 @@ class Dashboard:
             monitor_phase: Name of the phase that metric is read from — the other
                 half of that label.
         """
-        self._started_at = datetime.now()
+        self.mark_started()
         self._status = "training"
         self._trainer_config = trainer_config
         self._env_summary = env_summary or {}
@@ -393,7 +402,11 @@ class Dashboard:
         Args:
             dt: New start time. Defaults to the current wall-clock time.
         """
-        self._started_at = dt or datetime.now()
+        now = datetime.now()
+        self._started_at = dt or now
+        # A start already in the past is carried over once, here; from then on the
+        # interval grows on the monotonic clock alone.
+        self._started_mono = time.monotonic() - (now - self._started_at).total_seconds()
 
     def update(
         self,

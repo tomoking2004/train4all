@@ -143,3 +143,21 @@ def test_a_scheduler_instance_refuses_further_arguments(trainer):
 
     with pytest.raises(TypeError, match="ready-made scheduler"):
         trainer.set_scheduler(scheduler, T_max=3)
+
+
+# ── The seed ──────────────────────────────────────────────────────────────────
+
+
+def test_a_run_with_nothing_to_resume_starts_from_its_own_seed(tmp_path):
+    # The RNGs are global, so a trainer built later reseeds them. A run with no
+    # checkpoint applies its own seed again; otherwise the trainer built first
+    # would initialize from the seed of the one built last.
+    def initial_weights(name: str, *, another_trainer_is_built: bool) -> torch.Tensor:
+        trainer = TinyTrainer(num_epochs=1, seed=1, run_dir=tmp_path / name, progress_bar=False)
+        if another_trainer_is_built:
+            TinyTrainer(seed=2, run_dir=tmp_path / f"{name}_other", progress_bar=False)
+        trainer.prepare_run()
+        return trainer.net.weight.detach().clone()
+
+    alone = initial_weights("alone", another_trainer_is_built=False)
+    assert torch.equal(alone, initial_weights("first", another_trainer_is_built=True))

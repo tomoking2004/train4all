@@ -11,6 +11,7 @@ Every dashboard here is hermetic: no HTTP server, no browser.
 import json
 import re
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -354,6 +355,23 @@ def test_elapsed_runs_from_mark_started(dash):
     dash.mark_started()
     assert dash.elapsed is not None
     assert dash.elapsed.total_seconds() >= 0
+
+
+def test_elapsed_does_not_follow_the_wall_clock(dash, monkeypatch):
+    # A start in the past is carried over once; after that the interval is measured
+    # on the monotonic clock, so moving the wall clock does not move it.
+    import train4all._dashboard.engine as engine
+
+    dash.mark_started(datetime.now() - timedelta(minutes=5))
+    assert 299 < dash.elapsed.total_seconds() < 310
+
+    class AnHourLater(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(hours=1)
+
+    monkeypatch.setattr(engine, "datetime", AnHourLater)
+    assert 299 < dash.elapsed.total_seconds() < 310
 
 
 # ── The Python ↔ JavaScript seam ──────────────────────────────────────────────

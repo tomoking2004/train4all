@@ -25,7 +25,13 @@ def test_a_target_that_is_neither_a_name_nor_a_module_is_a_type_error(trainer):
 
 def test_an_unknown_amp_mode_is_rejected(run_dir):
     with pytest.raises(ValueError, match="amp must be a bool"):
-        TinyTrainer(run_dir=run_dir, amp="fp8")
+        TinyTrainer(run_dir=run_dir, amp="fp8")  # type: ignore[arg-type]
+
+
+def test_an_amp_mode_in_any_case_is_kept_in_lowercase(run_dir):
+    # What the runtime accepts and what the type names stay one thing.
+    trainer = TinyTrainer(run_dir=run_dir, progress_bar=False, amp="FP16", device="cpu")  # type: ignore[arg-type]
+    assert trainer.amp == "fp16"
 
 
 def test_epoch_iterator_needs_num_epochs(run_dir):

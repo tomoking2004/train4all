@@ -26,11 +26,11 @@ import time
 import traceback
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial, wraps
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Self, cast, final
+from typing import Any, Literal, Self, cast, final
 
 import numpy as np
 import torch
@@ -237,11 +237,11 @@ class BaseTrainer(abc.ABC):
         learning_rate: float | dict[str, float] | None = None,
         max_grad_norm: float | None = None,
         accumulation_steps: int = 1,
-        amp: bool | str | None = None,
+        amp: bool | Literal["bf16", "fp16"] | None = None,
         tf32: bool | None = None,
         patience: int | None = None,
         monitor: str = "loss",
-        monitor_mode: str = "min",
+        monitor_mode: Literal["min", "max"] = "min",
         monitor_phase: str = "val",
         device: str | None = None,
         seed: int | None = None,
@@ -262,6 +262,7 @@ class BaseTrainer(abc.ABC):
         # Checked before anything below opens a file or touches global state.
         if not isinstance(dashboard, (bool, DashboardConfig)):
             raise TypeError(f"dashboard must be a bool or a DashboardConfig; got {dashboard!r}")
+        amp = self._validate_amp(amp)
 
         # ── Training / optimization ───────────────────────────────────────────
         self.num_epochs = num_epochs
@@ -351,7 +352,8 @@ class BaseTrainer(abc.ABC):
         self._ckpt_excludes: set[str] = set()
         self._ckpt_extras: dict[str, Any] = {}
         self._env_extras: dict[str, Any] = {}
-        self._last_dash_write: float = 0.0
+        self._last_dash_write: float = -math.inf  # on the monotonic clock
+        self._run_started_mono: float = time.monotonic()  # reset when ``train()`` starts a run
         self._dash_skipped: dict[str, Any] | None = None
 
         # ── Internal: GPU-memory probe ────────────────────────────────────────
@@ -726,7 +728,11 @@ class BaseTrainer(abc.ABC):
         self._print_schedule_summary(*phases)
         self._dash_init(phases)
 
+        # Two clocks: the wall clock says *when* the run started, the monotonic one
+        # measures how long it took — a wall-clock difference is wrong by however
+        # much that clock was adjusted meanwhile (NTP, daylight saving).
         start_time = datetime.now()
+        self._run_started_mono = time.monotonic()
         self.print(f"\n🚀 Training started at {start_time.strftime(TIMESTAMP_FORMAT)}\n")
         if self._dashboard:
             self._dashboard.mark_started(start_time)
@@ -781,7 +787,7 @@ class BaseTrainer(abc.ABC):
 
         with self._announcing_failure(start_time, num_epochs):
             self.on_run_end()
-        duration = datetime.now() - start_time
+        duration = self._run_elapsed()
         # The run is over, and it finished: what is left is housekeeping.
         # ``finally``: if closing the page or releasing the cache raises — a Ctrl-C
         # in the page's last wait is enough — the notice still goes out, and still
@@ -979,7 +985,7 @@ class BaseTrainer(abc.ABC):
         return self._accumulation_steps
 
     @property
-    def amp(self) -> bool | str | None:
+    def amp(self) -> bool | Literal["bf16", "fp16"] | None:
         """The ``amp`` argument as given to the constructor. Read-only."""
         return self._amp
 
@@ -989,7 +995,7 @@ class BaseTrainer(abc.ABC):
         return self._tf32
 
     @property
-    def monitor_mode(self) -> str:
+    def monitor_mode(self) -> Literal["min", "max"]:
         """``"min"`` or ``"max"`` — which direction of ``monitor`` is better. Read-only."""
         return self._monitor_mode
 
@@ -1012,9 +1018,11 @@ class BaseTrainer(abc.ABC):
         When not resuming, first resets the in-memory state (see
         :meth:`reset_trainer`) and clears any previous run artifacts (see
         :meth:`clear_artifacts`), so a fresh run inherits neither stale state nor
-        stale files. Then prints the environment summary, saves the config, calls
-        ``ensure_setup()``, optionally resumes from the latest checkpoint, and
-        prints model and optimization summaries.
+        stale files. A run with nothing to resume from applies the ``seed`` again
+        either way, so it starts from this trainer's seed rather than from whatever
+        seeded the process last. Then prints the environment summary, saves the
+        config, calls ``ensure_setup()``, optionally resumes from the latest
+        checkpoint, and prints model and optimization summaries.
         """
         if not self.resume:
             # A fresh run must be fresh in memory as well as on disk — otherwise a
@@ -1023,6 +1031,12 @@ class BaseTrainer(abc.ABC):
             # old models). Reset state, then clear the directory, so the two agree.
             self.reset_trainer()
             self.clear_artifacts()
+        elif not self.has_latest_checkpoint():
+            # Nothing to resume: this is a first run too. The RNGs are global, so the
+            # seed applied at construction is gone as soon as another trainer is
+            # built — without this, the trainer built first would train on the seed
+            # of the one built last.
+            self._reset_seed()
         self._print_env_summary()
         self.save_config()
         self._print_config()
@@ -1082,9 +1096,9 @@ class BaseTrainer(abc.ABC):
     def _reset_seed(self) -> None:
         """Apply the configured ``seed`` to the Python, NumPy, and Torch RNGs.
 
-        Called from ``__init__`` to seed the first run and from
-        :meth:`reset_trainer` to rewind every RNG to that same state, so a
-        subsequent run resamples identically; on CUDA it also re-pins the
+        Called from ``__init__``, from :meth:`reset_trainer`, and at the start of
+        a run that has no checkpoint to resume from (see :meth:`prepare_run`), so
+        every fresh run begins from the same RNG state; on CUDA it also re-pins the
         deterministic cuDNN flags. A no-op when no ``seed`` was set.
         """
         if self.seed is None:
@@ -2369,10 +2383,22 @@ class BaseTrainer(abc.ABC):
         return self.num_epochs
 
     @staticmethod
-    def _validate_monitor_mode(monitor_mode: str) -> str:
+    def _validate_amp(amp: bool | str | None) -> bool | Literal["bf16", "fp16"] | None:
+        # Typed as ``str``: the value also arrives unchecked, from a saved config.
+        # Any case is taken and the lowercase form kept, so what the trainer stores,
+        # reports, and saves is always one of the two spellings the type names.
+        if not isinstance(amp, str):
+            return amp
+        if amp.lower() not in ("bf16", "fp16"):
+            raise ValueError(f"amp must be a bool, 'bf16', 'fp16', or None; got {amp!r}")
+        return cast(Literal["bf16", "fp16"], amp.lower())
+
+    @staticmethod
+    def _validate_monitor_mode(monitor_mode: str) -> Literal["min", "max"]:
+        # Typed as ``str``: the value also arrives unchecked, from a saved config.
         if monitor_mode not in ("min", "max"):
             raise ValueError(f"monitor_mode must be 'min' or 'max'; got {monitor_mode!r}")
-        return monitor_mode
+        return cast(Literal["min", "max"], monitor_mode)
 
     @staticmethod
     def _validate_accumulation_steps(accumulation_steps: int) -> int:
@@ -2765,6 +2791,10 @@ class BaseTrainer(abc.ABC):
             self._notify(started, num_epochs, error=exc)
             raise
 
+    def _run_elapsed(self) -> timedelta:
+        """How long the run :meth:`train` started has been going, on the monotonic clock."""
+        return timedelta(seconds=time.monotonic() - self._run_started_mono)
+
     def _notify(self, started: datetime, num_epochs: int, error: BaseException | None = None) -> None:
         """Hand the caller's ``notify`` a :class:`Notice` of how the run ended.
 
@@ -2799,7 +2829,7 @@ class BaseTrainer(abc.ABC):
         and the checkpoint to resume from.
         """
         now = datetime.now()
-        took = str(now - started).split(".")[0]
+        took = str(self._run_elapsed()).split(".")[0]
         run, done = self.run_dir.name, self._current_epoch
         best = (
             f"best {self.monitor_phase} {self.monitor} {self._best_value:.4f} at epoch {self._best_epoch}"
@@ -2927,7 +2957,9 @@ class BaseTrainer(abc.ABC):
     ) -> None:
         if self._dashboard is None or not self._dashboard.active:
             return
-        now = time.time()
+        # Monotonic: an interval measured on the wall clock stalls or fires early
+        # whenever that clock is adjusted.
+        now = time.monotonic()
         if throttle and now - self._last_dash_write < self._DASH_THROTTLE_S:
             # Skipped, not forgotten: a run that dies before the next write is shown
             # at this step, rather than wherever the last write happened to fall.
@@ -3048,9 +3080,7 @@ class BaseTrainer(abc.ABC):
         # Autocast dtype: an explicit "bf16"/"fp16" selects it; anything else
         # (the ``None``/bool forms) defaults to bf16.
         if isinstance(amp, str):
-            dtype = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(amp.lower())
-            if dtype is None:
-                raise ValueError(f"amp must be a bool, 'bf16', 'fp16', or None; got {amp!r}")
+            dtype = {"bf16": torch.bfloat16, "fp16": torch.float16}[amp]  # see ``_validate_amp``
         else:
             dtype = torch.bfloat16
 

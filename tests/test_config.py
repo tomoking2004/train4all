@@ -81,7 +81,7 @@ def test_the_schedule_summarizes_how_each_phase_runs(trainer):
 
 def test_monitor_mode_is_validated(run_dir):
     with pytest.raises(ValueError, match="monitor_mode"):
-        TinyTrainer(run_dir=run_dir, monitor_mode="lowest")
+        TinyTrainer(run_dir=run_dir, monitor_mode="lowest")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("bad", [0, -1])
