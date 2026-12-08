@@ -36,3 +36,5 @@ Whether there is a dashboard at all is the trainer's `dashboard` argument, not a
 | `open_browser` | `True` | Open in the system's default browser when training begins. |
 | `stale_after_ms` | `30000` | Mark the run **Offline** after this many ms without a heartbeat. An absolute liveness timeout, independent of `poll_interval_ms` — size it above your slowest synchronous pause (large checkpoint saves, heavy plotting). |
 | `serve` | `True` | Start a local HTTP server (required for Chrome/Edge on `file://` pages). |
+
+`filename` and `data_filename` follow the same rules as the trainer's [output layout names](configuration.md#class-constants): each a plain name, and neither the same entry as another file or directory in `run_dir`.

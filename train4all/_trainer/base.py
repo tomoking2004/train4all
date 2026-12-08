@@ -25,6 +25,7 @@ import socket
 import subprocess
 import time
 import traceback
+import unicodedata
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -200,7 +201,8 @@ class BaseTrainer(abc.ABC):
     """
 
     # The output layout — where a run's files go. Public: override in a subclass
-    # to change it.
+    # to change it. Each is a plain name, and no two that share a directory may
+    # be the same (see ``_validate_layout``).
 
     # ── Output layout: subdirectories of ``run_dir`` ──────────────────────────
     CHECKPOINTS_DIRNAME: str = "checkpoints"
@@ -269,6 +271,8 @@ class BaseTrainer(abc.ABC):
         # Checked before anything below opens a file or touches global state.
         if not isinstance(dashboard, (bool, DashboardConfig)):
             raise TypeError(f"dashboard must be a bool or a DashboardConfig; got {dashboard!r}")
+        dash_config = dashboard if isinstance(dashboard, DashboardConfig) else DashboardConfig()
+        self._validate_layout(dash_config)
         amp = validate_amp(amp)
         accumulation_steps = validate_accumulation_steps(accumulation_steps)
 
@@ -408,7 +412,6 @@ class BaseTrainer(abc.ABC):
         # ``device=`` to retarget).
         self._config["device"] = str(self.device)
 
-        dash_config = dashboard if isinstance(dashboard, DashboardConfig) else DashboardConfig()
         self._dashboard: Dashboard | None = (
             Dashboard(dash_config, self.run_dir) if dashboard is not False else None
         )
@@ -2362,6 +2365,79 @@ class BaseTrainer(abc.ABC):
         if monitor_mode not in ("min", "max"):
             raise ValueError(f"monitor_mode must be 'min' or 'max'; got {monitor_mode!r}")
         return cast(Literal["min", "max"], monitor_mode)
+
+    def _validate_layout(self, dash_config: DashboardConfig) -> None:
+        """Refuse an output layout that would put a run's files where they must not go.
+
+        Every name the trainer writes under ``run_dir`` — the layout constants, and
+        the dashboard's two files — must be a plain file or directory name, and no
+        two that land in the same directory may be the same. Checked because the
+        trainer deletes what these name: with ``METRICS_DIRNAME = ""`` the metrics
+        directory *is* ``run_dir``, and a fresh run would clear all of it.
+        """
+        cls = type(self).__name__
+        constants = {
+            name: (f"{cls}.{name}", getattr(self, name))
+            for name in (
+                "CHECKPOINTS_DIRNAME", "METRICS_DIRNAME", "PLOTS_DIRNAME",
+                "LOG_FILENAME", "CONFIG_FILENAME",
+                "LATEST_CHECKPOINT_STEM", "BEST_CHECKPOINT_STEM",
+                "EPOCH_METRICS_STEM", "STEP_METRICS_STEM",
+            )
+        }
+        # Grouped by the directory the names land in — a name may repeat across
+        # groups, never within one.
+        groups = (
+            [
+                *(constants[name] for name in (
+                    "CHECKPOINTS_DIRNAME", "METRICS_DIRNAME", "PLOTS_DIRNAME",
+                    "LOG_FILENAME", "CONFIG_FILENAME",
+                )),
+                ("DashboardConfig.filename", dash_config.filename),
+                ("DashboardConfig.data_filename", dash_config.data_filename),
+            ],
+            [constants["LATEST_CHECKPOINT_STEM"], constants["BEST_CHECKPOINT_STEM"]],
+            [constants["EPOCH_METRICS_STEM"], constants["STEP_METRICS_STEM"]],
+        )
+        for group in groups:
+            taken: dict[str, str] = {}
+            for label, value in group:
+                if not self._is_plain_name(value):
+                    raise ValueError(
+                        f"{label} must be a plain file or directory name: no path "
+                        "separator or drive, none of < > : \" | ? *, no control "
+                        "character, no whitespace at either end, no dot at the end, and "
+                        f"not '', '.' or '..'; got {value!r}"
+                    )
+                # Compared the way the least particular filesystem compares: one
+                # that ignores case reads 'Metrics' and 'metrics' as one entry, and
+                # one that normalizes reads the two spellings of an accented
+                # letter as one.
+                key = unicodedata.normalize("NFC", value).casefold()
+                other = taken.setdefault(key, label)
+                if other != label:
+                    raise ValueError(
+                        f"{label} and {other} name the same entry ({value!r}); "
+                        "they must differ"
+                    )
+
+    @staticmethod
+    def _is_plain_name(value: object) -> bool:
+        """Whether *value* names one entry of the directory it is joined to, and
+        that entry only — on every platform, whichever one this is.
+
+        The characters refused are the ones some filesystem reads as more than a
+        name: a separator steps out of the directory, a colon names a drive (on
+        Windows ``run_dir / "C:"`` is ``run_dir`` itself) or a stream, and Windows
+        drops a trailing dot or space, so that ``"plots."`` is ``plots``.
+        """
+        return (
+            isinstance(value, str)
+            and value not in ("", ".", "..")
+            and value == value.strip()
+            and not value.endswith(".")
+            and not any(c in '<>:"/\\|?*' or ord(c) < 32 for c in value)
+        )
 
     def _worst_value(self) -> float:
         """The sentinel best-so-far value: any real metric beats it."""

@@ -57,6 +57,13 @@ class MyTrainer(BaseTrainer):
 | `EPOCH_METRICS_STEM` | `"epoch_metrics"` | Stem of the epoch-metrics JSON export. |
 | `STEP_METRICS_STEM` | `"step_metrics"` | Stem of the step-metrics JSON export. |
 
+The constructor checks all nine, and the dashboard's two file names (see [`DashboardConfig`](dashboard.md#dashboardconfig-parameters)), before it creates any file or directory, and raises `ValueError` on a violation:
+
+- Each must be a plain file or directory name, a `str`. Refused: `""`, `"."` and `".."`; a path separator (`/` or `\`) or a drive (`"C:"`, `"C:x"`); any of `< > : " | ? *`; a control character; whitespace at either end; a dot at the end (`"plots."`). The rule is the same on every operating system, so a layout that works on Linux does not break on Windows.
+- Names that sit in the same directory may not be the same entry, compared without regard to case or to how an accented letter is encoded (the names are Unicode-normalized first). In `run_dir` those are the three directories, `LOG_FILENAME`, `CONFIG_FILENAME` and the two dashboard files; the two checkpoint stems share `checkpoints/`, and the two metrics stems share `metrics/`. The same name in different groups is fine: `BEST_CHECKPOINT_STEM = "metrics"` is allowed.
+
+A fresh run (`resume=False`) deletes these directories with everything in them. With `METRICS_DIRNAME = ""` the metrics directory would be `run_dir` itself, and the run would clear all of it. The check keeps a bad name from ever reaching that step.
+
 ---
 
 ## Saved Config
