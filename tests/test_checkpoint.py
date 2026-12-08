@@ -351,3 +351,140 @@ def test_a_batch_weight_of_any_number_type_still_records_plain_floats(run_dir, w
     values = trainer.get_epoch_metrics()["loss"]["train"]
     assert values and all(type(v) is float for v in values)
     Checkpoint.load(trainer.get_latest_checkpoint_path())     # the safe load reads it back
+
+
+# ── Format version ────────────────────────────────────────────────────────────
+
+
+def _rewrite_version(path: Path, version) -> None:
+    """Re-save the file at *path* with its ``version`` replaced; ``...`` removes the key."""
+    raw = torch.load(path, weights_only=True)
+    if version is ...:
+        del raw["version"]
+    else:
+        raw["version"] = version
+    torch.save(raw, path)
+
+
+def _a_trained_run(run_dir):
+    trainer = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    trainer.train(Phase("train", make_loader(8), training=True), Phase("val", make_loader(8)))
+    return trainer
+
+
+MISMATCHED = ["1.1", "0", "2", "", 1, None, ...]
+MISMATCHED_IDS = ["1.1", "0", "2", "empty", "int", "none", "absent"]
+
+
+@pytest.mark.parametrize("version", MISMATCHED, ids=MISMATCHED_IDS)
+def test_checkpoint_load_still_opens_any_version(run_dir, version):
+    trainer = _a_trained_run(run_dir)
+    path = trainer.get_latest_checkpoint_path()
+    _rewrite_version(path, version)
+
+    ckpt = Checkpoint.load(path)
+    assert ckpt.version == (None if version is ... else version)
+    assert set(ckpt.models) == {"net"}
+
+
+@pytest.mark.parametrize("version", MISMATCHED, ids=MISMATCHED_IDS)
+def test_the_trainer_refuses_a_checkpoint_of_another_version_whole(run_dir, version, capsys):
+    trained = _a_trained_run(run_dir)
+    path = trained.get_latest_checkpoint_path()
+    _rewrite_version(path, version)
+
+    class Spy(TinyTrainer):
+        loaded = False
+
+        def on_load_checkpoint(self, checkpoint):
+            self.loaded = True
+
+    fresh = Spy(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    fresh.ensure_setup()
+    weights = fresh.net.weight.detach().clone()
+    fresh._metrics.epoch["marker"] = {"train": [1.0]}
+
+    fresh.load_checkpoint(path)                       # warns, does not raise
+    out = capsys.readouterr().out
+    assert f"Failed to load checkpoint '{path}'" in out
+    assert "this train4all loads version '1' only" in out
+    assert "Checkpoint.load() still opens it" in out
+    assert ("no format version" if version is ... or version is None else "format version") in out
+
+    torch.testing.assert_close(fresh.net.weight.detach(), weights)
+    assert fresh._current_epoch == 0
+    assert fresh._best_epoch is None
+    assert fresh._metrics.epoch == {"marker": {"train": [1.0]}}
+    assert fresh.get_checkpoint_extras() == {}
+    assert not fresh.loaded
+
+
+def test_the_message_names_the_version_the_file_carries(run_dir, capsys):
+    trainer = _a_trained_run(run_dir)
+    path = trainer.get_latest_checkpoint_path()
+    _rewrite_version(path, "1.1")
+    trainer.load_checkpoint(path)
+    out = capsys.readouterr().out
+    assert "the file carries format version '1.1', and this train4all loads version '1' only" in out
+
+    _rewrite_version(path, ...)
+    trainer.load_checkpoint(path)
+    assert "the file carries no format version, and this train4all loads" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("load", [
+    "load_checkpoint", "load_weights", "load_latest_checkpoint", "load_best_checkpoint",
+    "load_best_weights",
+])
+def test_every_load_the_trainer_offers_refuses_another_version(run_dir, load, capsys):
+    trained = _a_trained_run(run_dir)
+    for path in (trained.get_latest_checkpoint_path(), trained.get_best_checkpoint_path()):
+        _rewrite_version(path, "1.1")
+
+    fresh = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    fresh.ensure_setup()
+    weights = fresh.net.weight.detach().clone()
+
+    method = getattr(fresh, load)
+    if load in ("load_checkpoint", "load_weights"):
+        method(trained.get_latest_checkpoint_path())
+    else:
+        method()
+
+    assert "Failed to load checkpoint" in capsys.readouterr().out
+    torch.testing.assert_close(fresh.net.weight.detach(), weights)
+    assert fresh._current_epoch == 0
+
+
+def test_test_with_use_best_takes_no_weights_from_another_version(run_dir, capsys):
+    trained = _a_trained_run(run_dir)
+    _rewrite_version(trained.get_best_checkpoint_path(), "1.1")
+
+    fresh = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    fresh.ensure_setup()
+    weights = fresh.net.weight.detach().clone()
+    fresh.test(make_loader(8), use_best=True)
+
+    assert "Failed to load checkpoint" in capsys.readouterr().out
+    torch.testing.assert_close(fresh.net.weight.detach(), weights)
+
+
+@pytest.mark.parametrize("version", ["1.1", ...], ids=["other", "absent"])
+def test_resume_fails_loudly_on_a_latest_checkpoint_of_another_version(run_dir, version):
+    trained = _a_trained_run(run_dir)
+    _rewrite_version(trained.get_latest_checkpoint_path(), version)
+
+    fresh = TinyTrainer(num_epochs=4, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    with pytest.raises(RuntimeError, match="loads version '1' only"):
+        fresh.train(Phase("train", make_loader(8), training=True))
+    assert fresh._current_epoch == 0
+
+
+def test_a_checkpoint_of_the_current_version_still_loads(run_dir):
+    trained = _a_trained_run(run_dir)
+    path = trained.get_latest_checkpoint_path()
+    _rewrite_version(path, Checkpoint.VERSION)
+
+    fresh = TinyTrainer(num_epochs=2, learning_rate=0.1, run_dir=run_dir, progress_bar=False)
+    fresh.load_checkpoint(path)
+    assert fresh._current_epoch == 2

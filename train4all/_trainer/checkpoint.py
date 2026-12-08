@@ -60,8 +60,9 @@ class Checkpoint:
     """
 
     # ── On-Disk Schema ────────────────────────────────────────────────────────
-    # Bump when the saved layout changes incompatibly. Informational metadata:
-    # nothing is translated between versions.
+    # Bump when the saved layout changes incompatibly. Nothing is translated
+    # between versions: ``load`` opens a file of any version — to inspect it, or to
+    # take its weights by hand — and the trainer loads only this one.
     VERSION: str = "1"
 
     def __init__(self, raw: dict[str, Any], *, path: Path | str | None = None) -> None:
@@ -170,7 +171,11 @@ class Checkpoint:
 
     @property
     def version(self) -> str | None:
-        """Saved format version, or ``None`` for a file without one."""
+        """Saved format version, or ``None`` for a file without one.
+
+        A trainer loads a file only when this is :attr:`VERSION`; :meth:`load`
+        itself opens any, so an older file can still be inspected.
+        """
         return self._raw.get("version")
 
     @property

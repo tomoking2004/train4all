@@ -164,7 +164,8 @@ class BaseTrainer(abc.ABC):
             :meth:`snapshot_run` overrides it for a single call.
         resume: Resume from the latest checkpoint at the start of training. With
             none to resume from, the run starts fresh; one that exists but cannot be
-            read is an error rather than a silent restart.
+            read — another train4all's checkpoint format included — is an error
+            rather than a silent restart.
         save_every: Save a periodic checkpoint every *N* epochs.
         record_step_metrics: Record per-step metrics. The master switch; each
             phase decides whether it takes part (see ``Phase.record_steps``,
@@ -1613,6 +1614,12 @@ class BaseTrainer(abc.ABC):
         """
         Load a full checkpoint (models, optimizer, scheduler, and training state).
 
+        A file that cannot be read loads nothing, and says so in a warning. That
+        includes one in another checkpoint format version than this train4all
+        writes (:attr:`Checkpoint.VERSION`): it is refused whole rather than loaded
+        in part. :meth:`Checkpoint.load` still opens such a file, to inspect it or
+        to take its weights by hand.
+
         Args:
             path: Path to the checkpoint file.
             strict: Enforce exact key matching when loading model state dicts.
@@ -1639,6 +1646,9 @@ class BaseTrainer(abc.ABC):
     ) -> None:
         """
         Load only model weights from a checkpoint.
+
+        A file that cannot be read loads nothing, as for :meth:`load_checkpoint` —
+        one in another checkpoint format version included.
 
         Args:
             path: Path to the checkpoint file.
@@ -2613,11 +2623,23 @@ class BaseTrainer(abc.ABC):
     ) -> Checkpoint | None:
         """Read the checkpoint at *path*, or return ``None`` (logging a warning) on failure.
 
-        With ``required``, a failure is raised instead: the caller cannot go on
-        without the file.
+        A file in another format version than :attr:`Checkpoint.VERSION` is a
+        failure like any other. With ``required``, a failure is raised instead: the
+        caller cannot go on without the file.
         """
         try:
-            return Checkpoint.load(path, map_location=self.device, trusted=trusted)
+            ckpt = Checkpoint.load(path, map_location=self.device, trusted=trusted)
+            if ckpt.version != Checkpoint.VERSION:
+                # Refused whole rather than loaded in part: another format's keys are
+                # not this one's, so what happened to match would go in and the rest
+                # — optimizer, scheduler, metrics — would silently stay behind.
+                found = "no format version" if ckpt.version is None else f"format version {ckpt.version!r}"
+                raise ValueError(
+                    f"the file carries {found}, and this train4all loads version "
+                    f"{Checkpoint.VERSION!r} only. Checkpoint.load() still opens it, to "
+                    "inspect it or to take its weights from .models by hand."
+                )
+            return ckpt
         except Exception as e:
             if isinstance(e, FileNotFoundError):
                 problem = f"Checkpoint not found: {path}"

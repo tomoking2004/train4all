@@ -85,6 +85,18 @@ Checkpoint.load("run/my_checkpoint.pth", trusted=True)
 
 `load_weights()` takes `trusted` too. Every load the trainer starts itself — resuming at the start of `train()`, `load_latest_checkpoint()`, `load_best_checkpoint()`, `load_best_weights()`, `test(use_best=True)` — is always the safe load. An explicit load that fails only warns, with a hint toward the two options above; but with `resume=True`, a `latest.pth` that exists and cannot be read (corrupt, or holding a type the safe loader refuses) raises `RuntimeError` rather than quietly starting over. No `latest.pth` is a fresh start.
 
+### Format version
+
+Every checkpoint file carries a `version` key, and the one a save writes is `Checkpoint.VERSION` (`"1"`). The trainer loads a file of that version only. Every load it starts — `resume=True`, `load_checkpoint()`, `load_weights()`, `load_latest_checkpoint()`, `load_best_checkpoint()`, `load_best_weights()`, `test(use_best=True)` — refuses any other: a different version, no `version` key, or a `version` that is not the string `"1"` (the integer `1`, say). The refusal is whole. No weights, extras, optimizer, scheduler, training state or metrics go in, and `on_load_checkpoint()` is not called, because another format's keys are not this one's and loading the ones that happened to match would leave the rest behind without a word.
+
+A refused file is handled like an unreadable one: `resume=True` raises `RuntimeError`, and an explicit load warns and returns without changing anything.
+
+```
+Failed to load checkpoint 'run/checkpoints/latest.pth': the file carries format version '1.1', and this train4all loads version '1' only. Checkpoint.load() still opens it, to inspect it or to take its weights from .models by hand.
+```
+
+`Checkpoint.load()` opens a file of any version, or none, so you can still [inspect it](#inspecting-a-checkpoint) and read its weights out of `ckpt.models` yourself.
+
 Metric values are made plain `float`s before they are recorded, so a NumPy scalar from `compute_metrics()` never makes a checkpoint unreadable to the safe loader.
 
 ---
