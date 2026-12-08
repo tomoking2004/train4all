@@ -3,11 +3,13 @@
 .claude/
 .coverage
 .env
+.ledger/
 .local/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
 .vscode/
+CLAUDE.local.md
 __pycache__/
 build/
 data/
